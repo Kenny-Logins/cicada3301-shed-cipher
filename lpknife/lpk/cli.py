@@ -3,6 +3,7 @@ from .core import STEPS, load_all
 from .data import ROOT, select_pages, status, load_unit
 from .score import METRICS, MAGICS
 from . import engine
+from banner import BANNER
 
 
 def load_preset(name):
@@ -50,6 +51,12 @@ def main(argv=None):
     for st in (sys.stdout, sys.stderr):
         if hasattr(st, 'reconfigure'):
             st.reconfigure(errors='replace')
+
+    # display startup banner
+    if sys.stdout.isatty():
+        print(BANNER)
+        print()
+        
     ap = argparse.ArgumentParser(prog='lpknife.py', description='Liber Primus solving Swiss Army knife')
     sub = ap.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('run', help='run a preset and/or a chain of --step')
