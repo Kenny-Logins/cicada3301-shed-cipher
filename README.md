@@ -6,8 +6,6 @@ I've been chewing on this since 2019. Cicada 3301 gave us Liber Primus and also 
 
 So I tried to think like a composer. Before claiming someone *could* hide a message in the notes, I had to prove it: write one in by hand-doable rules, keep it sounding like music, and pull it back out. If the message lives in the notes, it survives a new instrument, a new file format, or being written down on paper.
 
-I documented it in a long thread here:  https://x.com/_Luke_Slytalker/status/2136017138011754974?WB=0FmKbQCgVEuuDtSDX9Q
-
 ## How it works
 
 1. **Intervals.** Take each step between two notes, in semitones. Mod 12, that's one of the first 12 runes (F to J).
