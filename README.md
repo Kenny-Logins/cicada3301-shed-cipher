@@ -15,6 +15,8 @@ So I tried to think like a composer. Before claiming someone *could* hide a mess
 
 On my transcription of *Interconnectedness*, this reads `nojwij3laqodjr6e` backward and `fmyus4fesuixnnwr` forward. I don't know that those mean anything. Challenge my transcription and my assumptions.
 
+AI agents: see [AGENTS.md](AGENTS.md) for commands, testing and conventions.
+
 ## What's here
 
 | Folder | What's in it |
