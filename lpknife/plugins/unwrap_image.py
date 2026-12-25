@@ -242,6 +242,17 @@ def _rec(kind, data, start, end, seg):
     return r
 
 
+def _pick(later, s, ends):
+    """ends='all': every end. ends='first': the nearest end, plus the nearest end past the 4-byte pair when the
+    nearest one is that pair (e == s + 2), so segments carved before the pair was allowed stay carved."""
+    if ends != 'first':
+        return later
+    pick = later[:1]
+    if pick and pick[0] == s + HDR_LEN - 1:
+        pick += [e for e in later if e >= s + HDR_LEN][:1]
+    return pick
+
+
 def carve(data, kinds=('forward', 'reversed', 'inverted'), ends='first', min_len=4,
           start='header', stop='footer', skip=0, max_len=None):
     """Find and unwrap JPEG-like segments. ends='first': pair each start with the nearest end; 'all': every end.
@@ -281,16 +292,16 @@ def carve(data, kinds=('forward', 'reversed', 'inverted'), ends='first', min_len
             headers = _find_all(V, FWD_START)
             es = _find_all(V, FWD_END)
             for s in headers:
-                later = [e for e in es if e >= s + HDR_LEN]
-                for e in (later[:1] if ends == 'first' else later):
+                later = [e for e in es if e >= s + HDR_LEN - 1]   # -1: the 4-byte pair, footer shares the header's last FF
+                for e in _pick(later, s, ends):
                     emit(kind, V, s, e + FTR_LEN, headers)
     if 'reversed' in kinds:
         V = view(b, 'reversed')
         headers = _find_all(V, FWD_START)
         es = _find_all(V, FWD_END)
         for s in headers:
-            later = [e for e in es if e >= s + HDR_LEN]
-            for e in (later[:1] if ends == 'first' else later):
+            later = [e for e in es if e >= s + HDR_LEN - 1]   # -1: the 4-byte pair, footer shares the header's last FF
+            for e in _pick(later, s, ends):
                 emit('reversed', V, s, e + FTR_LEN, headers)
     if 'boundary' in kinds:
         for kind, pat in (('boundary_forward', BOUND_FWD), ('boundary_reversed', BOUND_REV), ('boundary_inverted', BOUND_INV)):

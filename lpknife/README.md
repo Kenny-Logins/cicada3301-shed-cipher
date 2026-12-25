@@ -210,6 +210,16 @@ min_len=4, keep=segments | report (report leaves the input unchanged and lists t
 From Python: carve(data, kinds, ends) returns the records (kind, start, end, length, raw_hex, hex, walk, valid, opens).
 Synthetic check: python unwrap_synth_test.py
 
+4-byte pairs: a footer can share the header's last FF, giving FF D8 FF D9 (stored as D9 FF D8 FF when reversed,
+00 27 00 26 when inverted). These 4-byte pairs are carved too, and min_len=4 keeps them. When such a pair is the
+nearest end of a header and a later footer follows, ends=first also keeps the segment up to that later footer, so
+nothing carved before is lost. On range options: start=after leaves only the last byte (D9), and start=after with
+stop=before_footer, or stop=before_footer alone (FF D8), leaves less than min_len, so those cuts are dropped unless
+min_len is lowered. start=-N, stop=len:N past the pair, and stop=eof work as for any other segment.
+Boundaries are unchanged. Note that the boundary FF D9 FF D8 FF contains D9 FF D8 FF (a reversed 4-byte pair) in its
+last 4 bytes, and FF D8 FF D9 FF contains FF D8 FF D9 in its first 4, so with kinds=all+boundary those spots give the
+boundary record plus one 4-byte segment record. The inverted boundary 00 26 00 27 00 adds no segment.
+
 ### Ranges: start and stop somewhere other than the header and footer
 
 By default each segment runs from its header through its footer. The range options let you cut out only part of

@@ -131,3 +131,64 @@ for bad in (dict(start='middle'), dict(stop='len:x'), dict(stop='bytes:FFD'), di
         check(f'bad {bad}', True)
 print(f'RANGE OPTIONS: {passed} passed, {failed} failed')
 print('SYNTHETIC', 'PASS' if ok else 'FAIL')
+
+# ---------------- 4-byte pairs: FF D8 FF D9 (footer shares the header's last FF) ----------------
+p4 = f4 = 0
+def check4(name, cond, detail=''):
+    global p4, f4, ok
+    if cond: p4 += 1
+    else: f4 += 1; ok = False; print('  FAIL', name, detail)
+print('4-byte pairs:')
+for kind in ('forward', 'reversed', 'inverted'):
+    pair = store(kind, bytes.fromhex('ffd8ffd9'))
+    stream = filler(20) + pair + filler(15)
+    V = unview(kind, stream); hs = V.find(bytes.fromhex('ffd8ffd9'))
+    recs = uw.carve(stream, kinds=(kind,))
+    m = [r for r in recs if r['hex'] == 'ffd8ffd9']
+    check4(f'{kind} stored {pair.hex()} carved', len(m) == 1 and m[0]['length'] == 4 and m[0]['useg_start'] == hs
+           and unview(kind, stream[m[0]['start']:m[0]['end']]) == bytes.fromhex('ffd8ffd9'), [(r['kind'], r['start'], r['end'], r['hex']) for r in recs])
+    check4(f'{kind} min_len=4 keeps it', len(uw.carve(stream, kinds=(kind,), min_len=4)) == len(recs) and len(m) == 1)
+    check4(f'{kind} ends=all same single pair', len([r for r in uw.carve(stream, kinds=(kind,), ends='all') if r['hex'] == 'ffd8ffd9']) == 1)
+    # range options on the 4-byte pair
+    fe = hs + 4
+    exp = {
+        'start=header': (dict(), (hs, fe)),
+        'start=after;stop=footer': (dict(start='after'), None),            # 1 byte (d9): dropped by min_len
+        'start=after;stop=before_footer': (dict(start='after', stop='before_footer'), None),  # empty: dropped
+        'stop=before_footer': (dict(stop='before_footer'), None),          # 2 bytes (ffd8): dropped by min_len
+        'start=-2': (dict(start='-2'), (hs - 2, fe)),
+        'stop=len:6': (dict(stop='len:6'), (hs, hs + 6)),
+        'stop=eof': (dict(stop='eof'), (hs, len(stream))),
+        'start=after;stop=eof': (dict(start='after', stop='eof'), (hs + 3, len(stream))),
+    }
+    for name, (kw, want) in exp.items():
+        rr = [r for r in uw.carve(stream, kinds=(kind,), **kw) if r.get('useg_start') == hs]
+        if want is None:
+            check4(f'{kind} pair {name} -> dropped by min_len', rr == [], [(r['ustart'], r['uend']) for r in rr])
+        else:
+            a, z = want
+            check4(f'{kind} pair {name}', len(rr) == 1 and rr[0]['hex'] == V[a:z].hex(), [(r['ustart'], r['uend']) for r in rr])
+    rr = [r for r in uw.carve(stream, kinds=(kind,), min_len=0, start='after') if r.get('useg_start') == hs]
+    check4(f'{kind} pair start=after min_len=0 -> 1 byte d9', len(rr) == 1 and rr[0]['hex'] == 'd9')
+    # chain
+    outs = [o for _, o in execute(compile_steps(['unwrap_jpeg:kinds=' + kind]), Stream('bytes', stream))]
+    check4(f'{kind} pair chain default', any(o.data == bytes.fromhex('ffd8ffd9') for o in outs), [o.tag for o in outs])
+# boundaries stay as they were, and are not turned into segment records
+inner = J + J + J[::-1]
+bs = uw.boundaries(inner)
+check4('boundary FF D9 FF D8 FF still flagged once', [(r['kind'], r['start']) for r in bs] == [('boundary_forward', len(J) - 2)], [(r['kind'], r['start']) for r in bs])
+allr = uw.carve(inner, kinds=('forward', 'reversed', 'inverted', 'boundary'))
+segs = [r for r in allr if not r['kind'].startswith('boundary')]
+# the boundary FF D9 FF D8 FF holds D9 FF D8 FF at its bytes 1-4, the stored form of a reversed 4-byte pair,
+# so it now also yields one 'reversed' 4-byte segment record next to the unchanged boundary record
+check4('J+J+J[::-1] segments = 3 images + reversed 4-byte pair inside the boundary', sorted((r['kind'], r['start'], r['end']) for r in segs) ==
+       sorted([('forward', 0, len(J)), ('reversed', len(J) - 1, len(J) + 3), ('forward', len(J), 2 * len(J)), ('reversed', 2 * len(J), 3 * len(J))]), [(r['kind'], r['start'], r['end']) for r in segs])
+check4('boundary record itself unchanged', [(r['kind'], r['start'], r['end']) for r in allr if r['kind'].startswith('boundary')] == [('boundary_forward', len(J) - 2, len(J) + 3)])
+for bpat, bkind in ((BOUND_FWD_ := b'\xff\xd9\xff\xd8\xff', 'boundary_forward'), (b'\xff\xd8\xff\xd9\xff', 'boundary_reversed'), (b'\x00\x26\x00\x27\x00', 'boundary_inverted')):
+    stream = filler(10) + bpat + filler(10)
+    rr = uw.carve(stream, kinds=('forward', 'reversed', 'inverted', 'boundary'))
+    bnd = [r for r in rr if r['kind'].startswith('boundary')]
+    check4(f'{bkind} {bpat.hex()} flagged once', len([r for r in bnd if r['kind'] == bkind]) == 1, [(r['kind'], r['start'], r['hex']) for r in rr])
+    print(f'  {bkind} {bpat.hex()} ->', [(r['kind'], r['start'], r['end'], r['hex']) for r in rr])
+print(f'4-BYTE PAIRS: {p4} passed, {f4} failed')
+print('SYNTHETIC', 'PASS' if ok else 'FAIL')
