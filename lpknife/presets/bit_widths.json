@@ -1,0 +1,41 @@
+{
+  "name": "bit_widths",
+  "description": "Write runes as 5-bit (or 6-8 bit) numbers, re-cut into other widths, read as runes or 7-bit text",
+  "pages": "37",
+  "rank": "quad",
+  "controls": 10,
+  "pipelines": [
+    {
+      "name": "to_runes",
+      "steps": [
+        "regroup:w_in=5,6,7,8;w_out=6,7,8,9,10,11,12;offset=0..4;out_order=msb,lsb",
+        "xmody:y=29",
+        "runes"
+      ]
+    },
+    {
+      "name": "to_ascii7",
+      "steps": [
+        "regroup:w_in=5,6,7,8;w_out=7;offset=0..6;in_order=msb,lsb;out=bytes"
+      ]
+    },
+    {
+      "name": "to_notes_shed",
+      "steps": [
+        "regroup:w_in=5;w_out=7,12;offset=0..4",
+        "xmody:y=12",
+        "intervals:style=raw,near",
+        "shed_bits",
+        "pack:offset=0..7"
+      ]
+    },
+    {
+      "name": "prime_table_after_regroup",
+      "steps": [
+        "regroup:w_in=5;w_out=7,12;offset=0..4",
+        "xmody:y=29",
+        "primegrid:row=0..15;op=sub"
+      ]
+    }
+  ]
+}

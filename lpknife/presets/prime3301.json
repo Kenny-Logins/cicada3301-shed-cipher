@@ -1,0 +1,81 @@
+{
+  "name": "prime3301",
+  "description": "The 16 x 29 table of primes up to 3301: rows as keys, alphabets, lookups, shuffles and running keys",
+  "pages": "37",
+  "rank": "quad",
+  "controls": 10,
+  "pipelines": [
+    {
+      "name": "grid_row",
+      "steps": [
+        "primegrid:row=0..15;op=sub,add,beaufort;fskip=none,all"
+      ]
+    },
+    {
+      "name": "grid_row_reversed",
+      "steps": [
+        "primegrid:row=0..15;op=sub,add;reverse=true"
+      ]
+    },
+    {
+      "name": "grid_walk",
+      "steps": [
+        "primegrid:rowmode=cycle,diag,line,word,page;row=0..15;op=sub,add,beaufort"
+      ]
+    },
+    {
+      "name": "grid_turned",
+      "steps": [
+        "primegrid:layout=columns,29x16;row=0..28;op=sub,add,beaufort"
+      ]
+    },
+    {
+      "name": "grid_gaps",
+      "steps": [
+        "primegrid:value=gap;row=0..15;rowmode=fixed,line;op=sub,add"
+      ]
+    },
+    {
+      "name": "sub_alphabet",
+      "steps": [
+        "primesub:row=0..15;by=mod29,mod12,last_digit,gap;direction=decrypt,encrypt"
+      ]
+    },
+    {
+      "name": "sub_alphabet_walk",
+      "steps": [
+        "primesub:rowmode=diag,line,word,page;row=0..15;direction=decrypt,encrypt"
+      ]
+    },
+    {
+      "name": "lookup",
+      "steps": [
+        "primelookup:row=0..15;rowmode=fixed,line;m=29"
+      ]
+    },
+    {
+      "name": "lookup_turned",
+      "steps": [
+        "primelookup:layout=29x16,columns;row=0..15;m=29"
+      ]
+    },
+    {
+      "name": "shuffle",
+      "steps": [
+        "primeperm:row=0..15;kind=block,columnar;mode=undo,apply"
+      ]
+    },
+    {
+      "name": "running_primes",
+      "steps": [
+        "stream:source=primes3301,primes3301_rev,gaps3301;start=0..463;op=sub,add"
+      ]
+    },
+    {
+      "name": "file_at_primes",
+      "steps": [
+        "primeoffset:file=761,interconnectedness;row=0..15;op=add,sub"
+      ]
+    }
+  ]
+}

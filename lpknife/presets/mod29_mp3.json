@@ -1,0 +1,16 @@
+{
+  "name": "mod29_mp3",
+  "description": "Rune values +/- MP3 bytes mod 29 at every offset",
+  "pages": "37",
+  "pipelines": [
+    {
+      "name": "runes",
+      "steps": []
+    }
+  ],
+  "sweep": {
+    "key": "761,interconnectedness",
+    "op": "mod29_sub",
+    "offsets": "all"
+  }
+}

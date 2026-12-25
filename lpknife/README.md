@@ -1,0 +1,201 @@
+# lpknife: a Liber Primus solving Swiss Army knife
+
+Pick pages, chain steps in the order you want, scan any setting over a list or range, and get every output back in full.
+
+## Setup
+
+    pip install numpy          # pyyaml too, only if you want YAML presets
+    cd lpknife
+    python lpknife.py selftest # solved pages must come out rank 1
+    python lpknife.py wizard   # menu driven, saves your choices as a preset
+
+The wordlist, quadgram table and master.txt are read from ../data (the repo's data folder), or set LPKNIFE_DATA.
+The MP3 key files are in lpknife/audio/ (761.MP3 and Interconnectedness.mp3; or set LPKNIFE_AUDIO). Their sha256 is checked before use.
+
+## Page 37, all options
+
+    python lpknife.py run --preset page37_deep                      # about 2,100 outputs plus 10 shuffles; add --yes to skip the question
+    python lpknife.py run --preset xor_mp3 --yes                    # both MP3s, 13 byte encodings, every offset (roughly 25-30 min on one core)
+    python lpknife.py run --preset mod29_mp3 --yes                  # runes +/- MP3 bytes mod 29, every offset
+    python lpknife.py run --preset mod29_mp3 --sweep-op mod29_add --yes
+    python lpknife.py run --preset shed_layers_concat               # the 5 x 128 reading needs 640+ intervals, so pages are joined
+
+page37_deep does not include the MP3 sweeps or the joined-page layered reading; that is why they are separate lines.
+
+## Choosing pages
+
+    --pages 37            one page
+    --pages 16-71         range
+    --pages 17,29,37      list
+    --pages unsolved      also: all, solved, primes, "unsolved&primes", "unsolved,!37"
+    --pages lp2:21        by LP2 image number (master page 16 = image 0)
+    --concat              join the selected pages into one stream
+    --runes 0:128         rune slice;  --lines 2-4;  --section 1
+
+Page numbers are master.txt page numbers. Master page 37 is about LP2 image 21.
+An image called 37.jpg in the LP2 set is master page 53. The image mapping is inferred from the transcription table, so check it
+against the scan if it matters.
+
+## Building a chain
+
+Repeat --step; the order is the order of operations. A value can be fixed (b=3), a list (b=1,5,7) or a range (b=0..28, b=0..100/5).
+Several scanned settings multiply.
+
+    python lpknife.py run --pages 37 --step "notes:of=index,prime" --step "intervals:style=raw,near" --step shed_bits --step "pack:offset=0..7" --controls 20
+    python lpknife.py run --pages 37 --step atbash --step "stream:source=totient;start=0..28;op=sub,add;fskip=none,all"
+    python lpknife.py run --pages 17 --step "vigenere:key=DIVINITY,INSTAR;fskip=beam"
+    python lpknife.py run --pages 37 --step bytes:enc=translit_ascii --step "xor:file=761;offset=0..2000"
+    python lpknife.py run --pages 37 --step bytes:enc=index_hex_text --sweep interconnectedness --sweep-offsets 3759000:3761000
+    python lpknife.py list steps             # every step and its parameters
+    python lpknife.py list readings          # or transforms, scorers, presets, pages
+
+## Where bits go in the chain
+
+A chain has up to five stages: **numbers** (runes 0..28, primes or notes) -> **mix** (keys, XOR, combine) ->
+**bits** -> **regroup** -> **read** (runes, ASCII, notes, or a text encoding). Bit width steps go after the mixing and before
+the reading. regroup writes every item with w_in bits, joins them, and cuts the string into w_out-bit numbers (1 to 32).
+w_in is 5 for runes, 4 for notes and 8 for bytes unless you set it. Every setting can be a list or range.
+
+    # 1. runes -> 5-bit -> 7-bit ASCII
+    python lpknife.py run --pages 37 --step "regroup:w_in=5;w_out=7;offset=0..6;out=bytes"
+    # 2. runes XOR a song -> 12-bit numbers -> notes -> intervals
+    python lpknife.py run --pages 37 --step "xor:file=761;offset=0..200;m=29" --step "regroup:w_in=5;w_out=12" --step "xmody:y=12" --step intervals
+    # 3. runes -> 6,7,8-bit numbers -> back to runes (mod 29)
+    python lpknife.py run --pages 37 --step "regroup:w_in=5;w_out=6,7,8;offset=0..4;out_order=msb,lsb" --step "xmody:y=29" --step runes
+    # 4. runes -> notes -> Shed bits -> every final encoding
+    python lpknife.py run --pages 37 --step notes --step intervals --step shed_bits --step "textenc:encoding=base32,base64,ascii85,b85,hex,raw;offset=0..7"
+
+Other depth and width controls: pack (width, offset, msb, invert), blk (size, width, msb), bits (width) and
+shed_layers (layers = depth, size = layer length, group = bits XORed into one, direction, order, spacing, width, encoding).
+
+## Final text encodings
+
+textenc and shed_layers take encoding=base32 (default, onion alphabet), base64, ascii85 (Adobe style), b85 (RFC 1924,
+the git alphabet), hex or raw. The grouping follows the choice: 5 bits per base32 character, 6 per base64, 4 per hex.
+Both base85 forms first make bytes, then turn each 4 bytes into 5 characters; a short last block gives fewer. A final group
+that is too short is dropped (no padding). The 80-bit layered Shed result is 16 base32, 13 base64, 13 base85 characters,
+20 hex digits or 10 bytes. textdecode reads any of them (except raw, which is already bytes) back into bytes.
+
+    python lpknife.py run --preset shed_notes                       # all encodings, bit offsets 0-7
+    python lpknife.py run --preset shed_layers_concat --yes         # base32; add more after encoding= in the preset
+
+## Letter swaps (V/U, K/C, ...)
+
+The runes have one sign for several spellings. Two ways to handle it:
+
+* **For matching words** (changes scores, not text): --letters gp, placed conceptually right before scoring. Dictionary words,
+  Cicada vocabulary and output are all rewritten the same way first, so DIUINITY counts as DIVINITY. quad is not changed.
+* **As a chain step** (changes the text): --step "letterswap:pairs=V=U,K=C" (mode=swap exchanges both ways). It outputs text, so put it at the
+  end of the chain.
+* **In a key word**: vigenere has keyswap=, for example keyswap=ING=NG or IO=IA, applied before the word becomes runes.
+
+Named tables: uv (V=U), kc (K=C, Q=C), zs (Z=S), ng (ING=NG), io (IO=IA), eo (EO=IO), gp (all of these except eo), all.
+Join with +, e.g. gp+EO=IO. Pairs apply left to right, so put EO=IO before IO=IA.
+
+## Combining pages and streams
+
+Was DIVINITY used by combining pages? No. On pages 2-3 (03.jpg and 04.jpg) the word DIVINITY is a Vigenere key
+(shifts 6,19,28,19,20,19,13,3), with plaintext F left unenciphered. Pages 13-14 (14.jpg-15.jpg) use the word
+FIRFUMFERENFE the same way. No solved page in the table this repo uses is solved by mixing two pages. lpknife can try it:
+
+    --pages "61+29+37"                                  join pages in the order written, then run the chain
+    --step "combine:other=29;mode=sub"                  this page minus page 29, rune by rune (page as key)
+    --step "combine:other=29;mode=add,sub,beaufort,xor"
+    --step "combine:other=29;mode=interleave;block=1..5"
+    --step "combine:other=61+29;mode=concat"            also prepend
+    --step "stream:source=page;key=29;op=sub;fskip=all" page as key, with F-skip and resets
+
+other can be a page number (scan 16..71), pages joined with +, file:761, file:interconnectedness, file:path or hex:...
+offset= starts further into the other stream. Put more steps after combine to mix the result with something else:
+
+    # two pages, then a song at one offset, or at every offset
+    python lpknife.py run --pages 37 --step "combine:other=29;mode=add" --step "xor:file=761;offset=1000;op=sub"
+    python lpknife.py run --pages 37 --step "combine:other=29;mode=add" --sweep 761,interconnectedness --sweep-op mod29_sub --yes
+    python lpknife.py run --pages 37 --step bytes:enc=translit_ascii --step "combine:other=29;mode=xor" --sweep 761 --yes
+
+In shuffled controls only the starting page is shuffled; the other page or file stays as it is.
+
+## Primes up to 3301
+
+There are exactly 464 primes up to 3301 (3301 is the 464th), and 464 = 16 x 29, so they fill a table of 16 rows by 29
+columns. The selftest checks the count. That the table fits is arithmetic; whether it was meant as a key is what these
+steps let you test. Everything below can be done with the written table by hand, and each says whether it can be reversed.
+
+| step | what you do by hand | reversible |
+|---|---|---|
+| primegrid | a row is the key: subtract, add or Beaufort, mod 29 (or 12, 256). rowmode: fixed, cycle, diag, line, word, page | yes |
+| primesub | sort a row's 29 primes (by mod 29, mod 12, last digit or gap): a shuffled rune alphabet | yes |
+| primeperm | the same sort order shuffles positions (blocks of 29, or 29 columns) | yes |
+| primelookup | rune v picks the v-th prime of a row, reduced mod m | no (runes collide) |
+| stream source=primes3301 / primes3301_rev / gaps3301 | the whole list as a running key, any start | yes |
+| primeoffset | primes are positions in a file: use those bytes as key, take them, or book (rune picks the prime) | add/sub/xor yes |
+
+layout=16x29 (rows of 29), 29x16 (rows of 16 written left to right) or columns (the 16x29 table turned on its side).
+value=value, gap or index. primesub and primeperm use 16x29 only. F-skip for primegrid is none or all; for a beam search use
+stream source=primes3301 with start=29*row (it runs on into the next row).
+
+    python lpknife.py run --preset prime3301 --pages 29,37,61 --yes
+    python lpknife.py run --preset bit_widths --pages 37
+
+## Presets
+
+| name | what it scans |
+|---|---|
+| circle_of_fifths_scan | k*x+b mod 29 (k = 7, 5, 17, 12), mod 12 on notes, fifths-based Shed bits |
+| xmody_scan | (a*x+b) mod y on index and prime values |
+| shed_notes | runes to notes, intervals, Shed rule, bit offsets 0-7, every final encoding |
+| shed_layers_concat | full layered Shed reading at every anchor over the joined unsolved pages |
+| vigenere_totient | word keys and totient / prime keystreams, F-skip variants |
+| xor_mp3 | 13 byte encodings XOR both MP3s at every offset |
+| mod29_mp3 | rune values minus MP3 bytes mod 29 at every offset |
+| prime3301 | the 16 x 29 prime table: rows as keys, alphabets, lookups, shuffles, running key, file positions |
+| bit_widths | re-cut runes into other bit widths, read as runes, ASCII, notes or prime-table input |
+| page37_deep | 17 chains: affine, Atbash+shift, word keys, keystreams, autokey, order tricks, Shed readings, hex keys |
+
+Use a preset on other pages with --pages, for example --preset page37_deep --pages 17,29,37. Copy a JSON file in presets/ to make your own.
+
+## Output
+
+Each run makes a folder under lpk_runs/ with:
+
+* summary.md: top results per scorer, with full text and hex
+* results.jsonl: every output with its exact settings (sweeps: sweep.jsonl)
+* top.json, config.json
+
+Recompute any hit: python lpknife.py replay lpk_runs/<folder> <id>
+
+Logs stop at 200 MB (--max-log-mb to raise it, --log top to skip the full log). Large runs ask before starting;
+--dry-run only prints the estimate. In a sweep, signature COUNTS are complete and every 4+ byte signature hit is stored
+(up to 5,000 per type), while 2-3 byte signatures store the first 100 to 200 hits (--max-hits).
+
+## Reading the scores
+
+Scores only sort results; nothing is thrown away. --controls N shuffles the page's runes N times and runs the same scan,
+so you can see how often chance does as well, both for the same settings and for the best of all settings.
+With many settings, something will always look a bit English. A dictionary word here and there is common.
+
+Composer plausibility: a good candidate is a method a composer or puzzle maker could actually use to hide the message, and that
+a solver could reasonably find from clues. A long stack of arbitrary steps that only works with one odd setting is worth less
+than a short rule, even if its score is higher.
+
+## Adding your own step
+
+Drop a .py file in plugins/ (see plugins/example_plugin.py):
+
+    from lpk.core import step
+
+    @step('mystep', 'substitution', params={'n': (1, 'amount')})
+    def mystep(s, n):
+        """What it does."""
+        return s.but(data=[(v + n) % 29 for v in s.data])
+
+## Limits
+
+* Page transcription is only as good as master.txt.
+* fskip=beam is a search that picks the most English-like F choices, so it can flatter a wrong key. Compare with controls.
+* quad uses only the first letter of multi-letter runes (TH = T).
+* reset=word and reverse word units break at word marks; a line break alone does not end a word for reset=word.
+* Signatures of 2-3 bytes (gzip, ID3, BZh, JPEG) appear constantly by chance; the summary shows the expected count beside each.
+* The words score on rune text counts overlapping sub-words. ioc and low_entropy rankings are topped by degenerate outputs such as all F.
+* Shuffled controls do not apply to sweeps (the expected-by-chance column is the comparison there).
+* Runs keep one page's outputs in memory; very large scans are better split by page.

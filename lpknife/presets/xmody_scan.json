@@ -1,0 +1,24 @@
+{
+  "name": "xmody_scan",
+  "description": "(a*x+b) mod y over index and prime values",
+  "pages": "37",
+  "rank": "quad",
+  "controls": 0,
+  "pipelines": [
+    {
+      "name": "index_xmody",
+      "steps": [
+        "xmody:a=1..28;b=0;y=12,17,29,59,73",
+        "runes"
+      ]
+    },
+    {
+      "name": "prime_xmody",
+      "steps": [
+        "prime",
+        "xmody:a=1..12;b=0;y=2..29",
+        "runes"
+      ]
+    }
+  ]
+}

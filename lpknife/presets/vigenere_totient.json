@@ -1,0 +1,28 @@
+{
+  "name": "vigenere_totient",
+  "description": "Word keys and totient / prime keystreams with F-skip variants",
+  "pages": "37",
+  "rank": "quad",
+  "controls": 0,
+  "pipelines": [
+    {
+      "name": "words",
+      "steps": [
+        "vigenere:key=DIVINITY,FIRFUMFERENFE,CICADA,INSTAR,SHED,ONION,PARABLE,PRIMES,CIRCUMFERENCE,SACRED,WISDOM,PILGRIM,EMERGE,WITHIN;op=sub,add,beaufort;fskip=none,all"
+      ]
+    },
+    {
+      "name": "streams",
+      "steps": [
+        "stream:source=prime_minus_1,totient,primes;start=0..28;op=sub,add;fskip=none,all"
+      ]
+    },
+    {
+      "name": "atbash_streams",
+      "steps": [
+        "atbash",
+        "stream:source=prime_minus_1,totient;start=0..10;op=sub,add;fskip=none,all"
+      ]
+    }
+  ]
+}

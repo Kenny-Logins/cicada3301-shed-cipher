@@ -1,0 +1,38 @@
+{
+  "name": "circle_of_fifths_scan",
+  "description": "k*x+b on runes (mod 29) and on notes (mod 12), then signed circle coordinates read as Shed bits",
+  "pages": "37",
+  "rank": "quad",
+  "controls": 0,
+  "pipelines": [
+    {
+      "name": "cof29",
+      "steps": [
+        "fifths:k=7,5,17,12;n=29;b=0..28"
+      ]
+    },
+    {
+      "name": "cof29_atbash",
+      "steps": [
+        "atbash",
+        "fifths:k=7,5,17,12;n=29;b=0..28"
+      ]
+    },
+    {
+      "name": "cof12_notes",
+      "steps": [
+        "notes:of=index,prime",
+        "fifths:k=1,5,7,11;b=0..11"
+      ]
+    },
+    {
+      "name": "cof12_interval_bits",
+      "steps": [
+        "notes:of=index,prime",
+        "intervals:style=raw,near",
+        "shed_bits:k=7,5",
+        "pack:offset=0..7"
+      ]
+    }
+  ]
+}

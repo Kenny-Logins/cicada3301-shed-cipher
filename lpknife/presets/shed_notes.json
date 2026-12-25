@@ -1,0 +1,47 @@
+{
+  "name": "shed_notes",
+  "description": "Runes as notes, intervals, Shed bit rule; bit offsets 0-7; final encodings base32, base64, both base85, hex, raw",
+  "pages": "37",
+  "rank": "quad",
+  "controls": 10,
+  "pipelines": [
+    {
+      "name": "bytes",
+      "steps": [
+        "notes:of=index,prime",
+        "intervals:style=raw,near",
+        "shed_bits",
+        "pack:offset=0..7"
+      ]
+    },
+    {
+      "name": "encodings",
+      "steps": [
+        "notes:of=index,prime",
+        "intervals:style=raw,near",
+        "shed_bits",
+        "textenc:encoding=base32,base64,ascii85,b85,hex,raw;offset=0..7"
+      ]
+    },
+    {
+      "name": "decoded",
+      "steps": [
+        "notes:of=index,prime",
+        "intervals:style=raw,near",
+        "shed_bits",
+        "textenc:encoding=base32;offset=0..4",
+        "textdecode:encoding=base32"
+      ]
+    },
+    {
+      "name": "decoded64",
+      "steps": [
+        "notes:of=index,prime",
+        "intervals:style=raw,near",
+        "shed_bits",
+        "textenc:encoding=base64;offset=0..7",
+        "textdecode:encoding=base64"
+      ]
+    }
+  ]
+}

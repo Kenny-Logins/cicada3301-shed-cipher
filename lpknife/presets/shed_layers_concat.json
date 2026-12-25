@@ -1,0 +1,19 @@
+{
+  "name": "shed_layers_concat",
+  "description": "Full 5 x 128 layered reading over the unsolved pages joined (every anchor)",
+  "pages": "unsolved",
+  "concat": true,
+  "rank": "quad",
+  "log": "top",
+  "pipelines": [
+    {
+      "name": "layers",
+      "steps": [
+        "notes:of=index",
+        "intervals:style=raw",
+        "shed_bits",
+        "shed_layers:anchor=all;encoding=base32"
+      ]
+    }
+  ]
+}

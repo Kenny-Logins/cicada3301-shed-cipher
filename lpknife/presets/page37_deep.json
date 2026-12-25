@@ -1,0 +1,124 @@
+{
+  "name": "page37_deep",
+  "description": "Everything except the full MP3 sweeps (run xor_mp3 and mod29_mp3 for those)",
+  "pages": "37",
+  "rank": "quad",
+  "controls": 10,
+  "top": 15,
+  "pipelines": [
+    {
+      "name": "affine",
+      "steps": [
+        "affine:a=1..28;b=0..28"
+      ]
+    },
+    {
+      "name": "atbash_shift",
+      "steps": [
+        "atbash",
+        "shift:b=0..28"
+      ]
+    },
+    {
+      "name": "word_keys",
+      "steps": [
+        "vigenere:key=DIVINITY,FIRFUMFERENFE,CICADA,INSTAR,SHED,ONION,PARABLE,PRIMES,CIRCUMFERENCE,SACRED,WISDOM,PILGRIM,EMERGE,WITHIN;op=sub,add,beaufort;fskip=none,all;reset=none,word"
+      ]
+    },
+    {
+      "name": "word_keys_beam",
+      "steps": [
+        "vigenere:key=DIVINITY,FIRFUMFERENFE,CICADA,INSTAR,SHED,ONION,PARABLE,PRIMES,CIRCUMFERENCE,SACRED,WISDOM,PILGRIM,EMERGE,WITHIN;op=sub;fskip=beam;beam=60"
+      ]
+    },
+    {
+      "name": "keystreams",
+      "steps": [
+        "stream:source=primes,prime_minus_1,totient,fibonacci,lucas,squares,triangular,k17,k12;start=0..12;op=sub,add,beaufort;fskip=none,all"
+      ]
+    },
+    {
+      "name": "autokey",
+      "steps": [
+        "autokey:source=cipher,plain;op=sub,add;plus=0..28"
+      ]
+    },
+    {
+      "name": "posmul",
+      "steps": [
+        "posmul:g=2..28"
+      ]
+    },
+    {
+      "name": "order",
+      "steps": [
+        "reverse:unit=all,word,wordorder",
+        "atbash"
+      ]
+    },
+    {
+      "name": "columns",
+      "steps": [
+        "columnar:cols=2..21;mode=read,undo"
+      ]
+    },
+    {
+      "name": "rails",
+      "steps": [
+        "railfence:rails=2..12;mode=decrypt,encrypt"
+      ]
+    },
+    {
+      "name": "skips",
+      "steps": [
+        "skip:every=2..13;offset=0..1"
+      ]
+    },
+    {
+      "name": "crab",
+      "steps": [
+        "crab:mode=retrograde,invert,retro_invert,add,sub,weave"
+      ]
+    },
+    {
+      "name": "xmody",
+      "steps": [
+        "prime",
+        "xmody:a=1..12;y=12,29",
+        "runes"
+      ]
+    },
+    {
+      "name": "shed_bytes",
+      "steps": [
+        "notes:of=index,prime",
+        "intervals:style=raw,near",
+        "shed_bits:k=7,5",
+        "pack:offset=0..7"
+      ]
+    },
+    {
+      "name": "shed_encodings",
+      "steps": [
+        "notes:of=index,prime",
+        "intervals:style=raw,near",
+        "shed_bits",
+        "textenc:encoding=base32,base64,ascii85,b85,hex;offset=0..5"
+      ]
+    },
+    {
+      "name": "bit_packs",
+      "steps": [
+        "bits:width=5",
+        "pack:offset=0..7;width=7,8"
+      ]
+    },
+    {
+      "name": "encodings_hexkeys",
+      "steps": [
+        "bytes:enc=index_byte,prime_byte,translit_ascii",
+        "xor:file=hex:958d914cd55ca54cee292aaab5aa2acb,hex:b55b2d566554ea6e35a574494b48a92c"
+      ]
+    }
+  ]
+}

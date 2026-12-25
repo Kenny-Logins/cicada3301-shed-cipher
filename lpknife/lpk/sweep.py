@@ -1,0 +1,111 @@
+"""Vectorised sweep of one stream against EVERY offset of a key file.
+Magic signatures are searched at every position of every output (not only the start)."""
+import heapq
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view as swv
+from .score import scorer, MAGICS, BYTE_SYM, PRINTABLE, GP_LETTER, show
+from .steps_key import load_key_bytes
+from .data import LAT
+
+
+def _range(spec, noff):
+    if spec in (None, 'all'):
+        return 0, noff
+    a, _, b = str(spec).partition(':')
+    return max(0, int(a or 0)), min(noff, int(b) if b else noff)
+
+
+def sweep_size(stream_len, cfg):
+    kb = load_key_bytes(cfg['key'])
+    noff = max(0, len(kb) - stream_len + 1)
+    a, b = _range(cfg.get('offsets'), noff)
+    return max(0, b - a)
+
+
+def sweep(s, cfg):
+    """s: bytes stream (op=xor/add/sub) or rune stream (op=mod29_sub/mod29_add).
+    cfg: key, offsets ('all' or 'start:end'), op, top, max_hits (per signature type)."""
+    S = scorer()
+    op = cfg.get('op', 'xor')
+    top_n = int(cfg.get('top', 10))
+    max_hits = int(cfg.get('max_hits', 200))
+    mod29 = op.startswith('mod29')
+    if mod29:
+        if s.kind != 'num':
+            raise ValueError('mod29 sweep needs a rune stream as pipeline output')
+        p = np.asarray([v % 29 for v in s.data], dtype=np.int16)
+    else:
+        if s.kind != 'bytes':
+            raise ValueError('byte sweep needs a bytes stream; end the pipeline with bytes/translit/pack')
+        p = np.frombuffer(bytes(s.data), dtype=np.uint8)
+    key = np.frombuffer(load_key_bytes(cfg['key']), dtype=np.uint8)
+    L = len(p)
+    noff = len(key) - L + 1
+    if L < 4 or noff < 1:
+        raise ValueError('stream too short or longer than the key')
+    lo, hi = _range(cfg.get('offsets'), noff)
+    W = swv(key if not mod29 else (key % 29).astype(np.int16), L)
+    counts = {n: 0 for n, m in MAGICS}
+    hits = {n: [] for n, m in MAGICS}
+    best, runs = [], []
+    chunk = max(1, 4_000_000 // L)
+    for s0 in range(lo, hi, chunk):
+        w = W[s0:min(hi, s0 + chunk)]
+        if mod29:
+            out = (p - w) % 29 if op == 'mod29_sub' else (p + w) % 29
+            sym = GP_LETTER[out]
+        else:
+            out = w ^ p if op == 'xor' else (p + w if op == 'add' else p - w)
+            out = out.astype(np.uint8)
+            sym = BYTE_SYM[out]
+            for name, m in MAGICS:
+                k = len(m)
+                if k > L:
+                    continue
+                ok = out[:, :L - k + 1] == m[0]
+                for j in range(1, k):
+                    ok &= out[:, j:L - k + 1 + j] == m[j]
+                c = int(ok.sum())
+                if c:
+                    counts[name] += c
+                    room = (max(max_hits, 5000) if k >= 4 else max_hits) - len(hits[name])   # rare ones: keep all
+                    if room > 0:
+                        r, pos = np.nonzero(ok)
+                        for i, q in zip(r[:room], pos[:room]):
+                            hits[name].append(dict(offset=int(s0 + i), pos=int(q), hex=out[i].tobytes().hex(),
+                                                   text=show(out[i].tobytes())))
+            pr = PRINTABLE[out]
+            cur = np.zeros(len(out), dtype=np.int32); mx = cur.copy()
+            for j in range(L):
+                cur = np.where(pr[:, j], cur + 1, 0)
+                np.maximum(mx, cur, out=mx)
+            for i in np.argsort(mx)[::-1][:top_n]:
+                item = (int(mx[i]), int(s0 + i), out[i].tobytes())
+                if len(runs) < top_n:
+                    heapq.heappush(runs, item)
+                elif item > runs[0]:
+                    heapq.heapreplace(runs, item)
+        idx = sym[:, :-3] * 19683 + sym[:, 1:-2] * 729 + sym[:, 2:-1] * 27 + sym[:, 3:]
+        q = S.q27[idx].mean(1)
+        for i in np.argsort(q)[::-1][:top_n]:
+            data = out[i].astype(np.uint8).tobytes()
+            item = (float(q[i]), int(s0 + i), data)
+            if len(best) < top_n:
+                heapq.heappush(best, item)
+            elif item > best[0]:
+                heapq.heapreplace(best, item)
+
+    def fmt(data):
+        if mod29:
+            return dict(text=''.join(LAT[v] for v in data), hex=data.hex())
+        return dict(text=show(data), hex=data.hex())
+    n_off = max(0, hi - lo)
+    magic = {}
+    if not mod29:
+        for name, m in MAGICS:
+            if len(m) <= L:
+                magic[name] = dict(count=counts[name], expected_by_chance=n_off * (L - len(m) + 1) / 256 ** len(m),
+                                   kept=len(hits[name]), hits=hits[name])
+    return dict(key=cfg['key'], op=op, offsets=[lo, hi], length=L, magic=magic,
+                best_english=[dict(score=sc, offset=o, **fmt(d)) for sc, o, d in sorted(best, reverse=True)],
+                longest_printable=[dict(run=r, offset=o, **fmt(d)) for r, o, d in sorted(runs, reverse=True)])

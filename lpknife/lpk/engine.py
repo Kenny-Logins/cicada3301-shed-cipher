@@ -1,0 +1,342 @@
+"""Run a configuration: estimate, confirm, scan, control shuffles, logs, summary, replay."""
+import os, sys, json, time, random, heapq, itertools
+from . import data
+from .core import Stream, compile_steps, combos, execute, load_all
+from .score import score, METRICS
+from . import sweep as sweepmod
+
+DEFAULTS = dict(name='run', pages='37', concat=False, runes=None, lines=None, section=None, controls=0, seed=3301,
+                rank='quad', top=10, log='all', max_log_mb=200, min_word=4, confirm_above=20000, workers=1,
+                sweep=None, out=None, letters=None)
+
+
+def normalise(cfg):
+    c = {**DEFAULTS, **{k: v for k, v in cfg.items() if v is not None}}
+    if 'pipelines' not in c:
+        c['pipelines'] = [dict(name=c['name'], steps=c.pop('steps', []))]
+    c.pop('steps', None)
+    c['pipelines'] = [dict(name=p.get('name', f'p{i}'), steps=p['steps']) if isinstance(p, dict) else dict(name=f'p{i}', steps=p)
+                      for i, p in enumerate(c['pipelines'])]
+    if c['rank'] not in METRICS:
+        raise ValueError(f'rank must be one of {METRICS}')
+    return c
+
+
+def units(c):
+    if '+' in str(c['pages']):
+        groups = data.ordered_groups(c['pages'])          # '61+29,37' = pages joined in the order written
+    else:
+        nums = data.select_pages(c['pages'])
+        groups = [nums] if c['concat'] else [[n] for n in nums]
+    out = []
+    for g in groups:
+        vals, seps = data.load_unit(g, c['runes'], c['lines'], c['section'])
+        if vals:
+            label = str(g[0]) if len(g) == 1 else ('+'.join(map(str, g)) if len(g) <= 6 else f'{g[0]}-{g[-1]} ({len(g)} pages joined)')
+            out.append(dict(pages=g, label=label, vals=vals, seps=seps))
+    return out
+
+
+def estimate(c, us):
+    """Rough count of outputs, bytes to be logged, and sweep byte-operations."""
+    total = size = sweep_ops = 0
+    for p in c['pipelines']:
+        comp = compile_steps(p['steps'])
+        n = combos(comp)
+        for u in us:
+            L = len(u['vals'])
+            fan = 1
+            for sd, grid in comp:
+                if sd.fan and 'all' in grid.get('anchor', []):
+                    fan *= max(1, L - (min(grid.get('layers', [1])) * min(grid.get('size', [128]))) + 1)
+            total += n * fan
+            if c['sweep']:
+                for cfg in sweep_cfgs(c):
+                    off = sweepmod.sweep_size(L, cfg)
+                    sweep_ops += n * off * L
+                    size += n * 250_000
+            elif c['log'] == 'all':
+                size += n * fan * (600 + 8 * L)
+    return dict(outputs=total, runs_with_controls=total * (1 + c['controls']), log_mb=size / 1e6, sweep_byte_ops=sweep_ops)
+
+
+def sweep_cfgs(c):
+    s = c['sweep']
+    keys = s['key'] if isinstance(s['key'], list) else str(s['key']).split(',')
+    return [{**s, 'key': k.strip()} for k in keys]
+
+
+def confirm(c, est, yes):
+    print(f"Estimate: {est['outputs']:,} outputs ({est['runs_with_controls']:,} with {c['controls']} shuffled controls), "
+          f"log about {est['log_mb']:.1f} MB" + (f", sweep {est['sweep_byte_ops']:.2e} byte operations" if c['sweep'] else ''))
+    big = (est['runs_with_controls'] > c['confirm_above'] or est['log_mb'] > c['max_log_mb'] or est['sweep_byte_ops'] > 3e9)
+    if est['log_mb'] > c['max_log_mb']:
+        print(f"WARNING: estimated log is over the {c['max_log_mb']} MB cap. Logging stops at the cap (top results are "
+              "always saved). Raise it with --max-log-mb, or use --log top.")
+    if big and not yes:
+        if not sys.stdin.isatty():
+            sys.exit('Large run. Add --yes to run it (or --dry-run to only see the estimate).')
+        if input('This is a large run. Continue? [y/N] ').strip().lower() != 'y':
+            sys.exit('Cancelled.')
+
+
+class Capped:
+    def __init__(self, path, max_mb):
+        self.f = open(path, 'w', encoding='utf-8')
+        self.left = max_mb * 1e6
+        self.written = self.omitted = 0
+
+    def add(self, rec):
+        line = json.dumps(rec, ensure_ascii=False) + '\n'
+        n = len(line.encode())
+        if n <= self.left:
+            self.f.write(line); self.left -= n; self.written += 1
+        else:
+            self.omitted += 1; self.left = 0
+
+
+def unit_records(c, u, errors, shuffle_seed=None):
+    vals = u['vals']
+    if shuffle_seed is not None:
+        vals = vals[:]
+        random.Random(shuffle_seed).shuffle(vals)
+    start = Stream('num', vals, mod=29, seps=u['seps'], tag='rune', page=u['pages'][0])
+    for pi, p in enumerate(c['pipelines']):
+        for k, (steps, out) in enumerate(execute(compile_steps(p['steps']), start, errors)):
+            yield (u['label'], pi, k), p['name'], steps, out
+
+
+def _metric(sc, m):
+    v = sc.get(m)
+    return float('-inf') if v is None else float(v)
+
+
+def _job(args):
+    c, u, seed = args
+    load_all()
+    errors = {}
+    out = []
+    for key, pname, steps, stream in unit_records(c, u, errors, seed):
+        sc = score(stream, c['min_word'], c.get('letters'))
+        if seed is None:
+            out.append((key, pname, steps, sc))
+        else:
+            out.append((key, {m: _metric(sc, m) for m in METRICS}))
+    return u, out, errors
+
+
+def _map(c, jobs):
+    if c['workers'] > 1:
+        import multiprocessing as mp
+        with mp.Pool(min(4, c['workers'])) as pool:
+            yield from pool.imap(_job, jobs)
+    else:
+        for j in jobs:
+            yield _job(j)
+
+
+def run(cfg, yes=False, dry=False, quiet=False):
+    load_all()
+    c = normalise(cfg)
+    us = units(c)
+    for p in c['pipelines']:
+        compile_steps(p['steps'])
+    est = estimate(c, us)
+    if dry:
+        print(f"{len(us)} unit(s), {len(c['pipelines'])} pipeline(s)"); print(est); return None
+    if not quiet or est['runs_with_controls'] > c['confirm_above']:
+        confirm(c, est, yes)
+    outdir = c['out'] or os.path.join('lpk_runs', f"{c['name']}-{time.strftime('%Y%m%d-%H%M%S')}")
+    os.makedirs(outdir, exist_ok=True)
+    json.dump(c, open(os.path.join(outdir, 'config.json'), 'w'), indent=1)
+    if c['sweep']:
+        return run_sweep(c, us, outdir, quiet)
+
+    log = Capped(os.path.join(outdir, 'results.jsonl'), c['max_log_mb']) if c['log'] == 'all' else None
+    heaps = {m: [] for m in METRICS}
+    errors, rid, seen = {}, 0, itertools.count()
+    for u, recs, err in _map(c, [(c, u, None) for u in us]):
+        for k, v in err.items():
+            errors[k] = errors.get(k, 0) + v
+        for key, pname, steps, sc in recs:
+            rid += 1
+            rec = dict(id=rid, pages=u['pages'], unit=u['label'], pipeline=pname, steps=steps, **sc)
+            if log:
+                log.add(rec)
+            for m in METRICS:
+                v = _metric(sc, m)
+                if v == float('-inf') or (m in ('words', 'cribs', 'magic') and v == 0):
+                    continue
+                item = (v, -next(seen), key, rec)
+                h = heaps[m]
+                if len(h) < c['top']:
+                    heapq.heappush(h, item)
+                elif item[:2] > h[0][:2]:
+                    heapq.heapreplace(h, item)
+        del recs
+
+    # shuffled controls: chance comparisons, information only
+    controls = None
+    if c['controls']:
+        wanted = {it[2] for h in heaps.values() for it in h}
+        best = {m: [] for m in METRICS}
+        same = {k: [] for k in wanted}
+        for i in range(c['controls']):
+            mx = {m: float('-inf') for m in METRICS}
+            for u, recs, _ in _map(c, [(c, u, c['seed'] + 1000 * i + j) for j, u in enumerate(us)]):
+                for key, vals in recs:
+                    for m in METRICS:
+                        mx[m] = max(mx[m], vals[m])
+                    if key in same:
+                        same[key].append(vals)
+            for m in METRICS:
+                best[m].append(mx[m])
+        controls = (best, same)
+
+    tops = {}
+    for m, h in heaps.items():
+        tops[m] = []
+        for v, _, key, rec in sorted(h, reverse=True, key=lambda x: x[:2]):
+            r = dict(rec)
+            if controls:
+                best, same = controls
+                r['chance'] = dict(metric=m, n=c['controls'],
+                                   shuffles_whose_best_of_all_settings_reached_it=sum(x >= v for x in best[m]),
+                                   shuffles_reaching_it_with_same_settings=sum(x[m] >= v for x in same[key]))
+            tops[m].append(r)
+    json.dump(tops, open(os.path.join(outdir, 'top.json'), 'w'), ensure_ascii=False, indent=1)
+    write_summary(c, outdir, tops, rid, log, errors)
+    if not quiet:
+        print_top(tops[c['rank']] or tops['printable'], c['rank'], min(c['top'], 5))
+        print(f"\n{rid:,} outputs. Folder: {outdir}" + (f"  ({log.omitted:,} not logged: size cap)" if log and log.omitted else ''))
+        if errors:
+            print(f'{len(errors)} step errors (first 3):', *list(errors)[:3], sep='\n  ')
+    return dict(dir=outdir, n=rid, tops=tops, errors=errors)
+
+
+def chain(steps):
+    return ' | '.join(s['step'] + ('(' + ', '.join(f'{k}={v}' for k, v in s.items() if k != 'step' and v is not None) + ')' if len(s) > 1 else '')
+                      for s in steps) or '(plain runes)'
+
+
+def fmt_rec(r, m):
+    v = r.get(m)
+    lines = [f"#{r['id']}  page {r['unit']}  [{r['pipeline']}]  {m}={v if not isinstance(v, float) else round(v, 4)}",
+             f"  steps: {chain(r['steps'])}",
+             f"  quad={_r(r['quad'])} qstrict={_r(r['qstrict'])} printable={r['printable']:.3f} ioc={r['ioc']:.3f} "
+             f"entropy={r['entropy']:.2f} len={r['length']} letters={r['letters']}"]
+    if r['word_list']:
+        lines.append('  words: ' + ' '.join(r['word_list'][:60]))
+    if r['crib_list']:
+        lines.append(f"  cribs: {r['crib_list']}")
+    if r['magic_list']:
+        lines.append(f"  file signatures [name, position]: {r['magic_list'][:40]}")
+    if 'chance' in r:
+        ch = r['chance']
+        lines.append(f"  chance info: best-of-all-settings reached this in {ch['shuffles_whose_best_of_all_settings_reached_it']}/{ch['n']} shuffles; "
+                     f"same settings in {ch['shuffles_reaching_it_with_same_settings']}/{ch['n']}")
+    lines += ['  text: ' + r['text'].replace('\n', '\n        '), '  hex:  ' + r['hex']]
+    return '\n'.join(lines)
+
+
+def _r(x):
+    return 'n/a' if x is None else f'{x:.3f}'
+
+
+def print_top(rows, metric, n):
+    print(f'\nTop {min(n, len(rows))} by {metric}:')
+    for r in rows[:n]:
+        print(fmt_rec(r, metric))
+
+
+def write_summary(c, outdir, tops, n, log, errors):
+    out = [f"# lpknife run: {c['name']}", '',
+           f"Pages: {c['pages']}{' (joined)' if c['concat'] else ''}. Outputs: {n:,}. Controls: {c['controls']}.",
+           'Scores are sorting aids and chance figures are information only. Every output is in results.jsonl'
+           + (f' except {log.omitted:,} over the {c["max_log_mb"]} MB cap' if log and log.omitted else '' if log else ' only if --log all') + '.', '']
+    order = [c['rank']] + [m for m in METRICS if m != c['rank']]
+    for m in order:
+        if not tops[m]:
+            continue
+        out += [f'## Top by {m}', '']
+        for r in tops[m][:c['top'] if m == c['rank'] else 3]:
+            out += ['~~~', fmt_rec(r, m), '~~~', '']
+    if errors:
+        out += ['## Settings that could not run', ''] + [f'- {k} (x{v})' for k, v in list(errors.items())[:50]]
+    open(os.path.join(outdir, 'summary.md'), 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+
+
+def run_sweep(c, us, outdir, quiet):
+    log = Capped(os.path.join(outdir, 'sweep.jsonl'), c['max_log_mb'])
+    md = [f"# lpknife sweep: {c['name']}", '', 'Counts are complete. Stored hits per signature are limited by max_hits; chance figures are information only.', '']
+    errors, rid = {}, 0
+    for u in us:
+        for key, pname, steps, stream in unit_records(c, u, errors):
+            for cfg in sweep_cfgs(c):
+                try:
+                    res = sweepmod.sweep(stream, cfg)
+                except ValueError as e:
+                    errors[str(e)] = errors.get(str(e), 0) + 1
+                    continue
+                rid += 1
+                log.add(dict(id=rid, pages=u['pages'], unit=u['label'], pipeline=pname, steps=steps, sweep=cfg, **res))
+                md += [f"## #{rid} page {u['label']} {chain(steps)} {res['op']} {res['key']} offsets {res['offsets'][0]}:{res['offsets'][1]} ({res['length']} bytes)", '',
+                       '| signature | found (any position) | expected by chance |', '|---|---|---|']
+                md += [f"| {n} | {v['count']:,} | {v['expected_by_chance']:.3g} |" for n, v in res['magic'].items() if v['count']]
+                for n, v in res['magic'].items():
+                    if v['hits']:
+                        md += ['', f"{n}: first {min(5, v['kept'])} of {v['count']:,} hits ({v['kept']} stored in sweep.jsonl, in offset order)", '~~~']
+                        md += [f"offset {h['offset']} position {h['pos']}\n{h['text']}\n{h['hex']}" for h in v['hits'][:5]]
+                        md += ['~~~']
+                md += ['', 'Best English-like outputs:', '~~~']
+                md += [f"offset {x['offset']} score {x['score']:.3f}\n{x['text']}\n{x['hex']}" for x in res['best_english'][:5]]
+                md += ['~~~']
+                if res['longest_printable']:
+                    md += ['Longest printable runs:', '~~~']
+                    md += [f"offset {x['offset']} run {x['run']}\n{x['text']}\n{x['hex']}" for x in res['longest_printable'][:5]]
+                    md += ['~~~']
+                md.append('')
+                if not quiet:
+                    b = res['best_english'][0]
+                    found = {n: v['count'] for n, v in res['magic'].items() if v['count']}
+                    first = [(n, h['offset'], h['pos']) for n, v in res['magic'].items() for h in v['hits'][:3]]
+                    if first:
+                        print('signature hits [name, key offset, position] (all stored ones are in sweep.jsonl):', first)
+                    print(f"page {u['label']} {chain(steps)} {res['op']} {res['key']}: signatures {found}\n  best offset {b['offset']} score {b['score']:.3f}\n  text {b['text']}\n  hex  {b['hex']}")
+    if errors:
+        md += ['## Errors'] + [f'- {k} (x{v})' for k, v in errors.items()]
+        print('errors:', errors)
+    open(os.path.join(outdir, 'summary.md'), 'w', encoding='utf-8').write('\n'.join(md) + '\n')
+    if not quiet:
+        print(f'\n{rid} sweeps. Folder: {outdir}' + (f'  ({log.omitted} not logged: size cap)' if log.omitted else ''))
+    return dict(dir=outdir, n=rid, errors=errors)
+
+
+def replay(rundir, rid):
+    """Recompute one logged result from its parameters and check the bytes match."""
+    load_all()
+    c = json.load(open(os.path.join(rundir, 'config.json')))
+    rec = None
+    for fn in ('results.jsonl', 'sweep.jsonl'):
+        p = os.path.join(rundir, fn)
+        if os.path.exists(p):
+            for line in open(p, encoding='utf-8'):
+                r = json.loads(line)
+                if r['id'] == rid:
+                    rec = r
+    if rec is None and os.path.exists(os.path.join(rundir, 'top.json')):
+        for rows in json.load(open(os.path.join(rundir, 'top.json'))).values():
+            rec = next((r for r in rows if r['id'] == rid), rec)
+    if rec is None:
+        sys.exit(f'id {rid} not found in {rundir}')
+    if 'sweep' in rec:
+        print(json.dumps(rec, indent=1, ensure_ascii=False)); return rec
+    vals, seps = data.load_unit(rec['pages'], c['runes'], c['lines'], c['section'])
+    start = Stream('num', vals, mod=29, seps=seps, tag='rune', page=rec['pages'][0])
+    specs = [dict(s) for s in rec['steps']]
+    for _, out in execute(compile_steps(specs), start):
+        sc = score(out, c['min_word'], c.get('letters'))
+        print(fmt_rec(dict(rec, **sc), 'quad'))
+        print('replay matches log:', sc['hex'] == rec['hex'])
+        return sc
+    sys.exit('replay produced no output')

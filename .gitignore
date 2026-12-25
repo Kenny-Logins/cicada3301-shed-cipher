@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+shed_out/
+lpk_runs/
+presets_user/
+.DS_Store

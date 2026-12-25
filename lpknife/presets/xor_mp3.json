@@ -1,0 +1,19 @@
+{
+  "name": "xor_mp3",
+  "description": "Page bytes XOR 761 and Interconnectedness at every offset; signatures at every position",
+  "pages": "37",
+  "pipelines": [
+    {
+      "name": "encodings",
+      "steps": [
+        "bytes:enc=index_byte,prime_byte,index_5bit,translit_ascii,utf8_runes,codepoint_low,index_hex_text,prime_hex_text,prime_dec_text,index_binary_text,translit_hex_text,base29_msd,base29_lsd"
+      ]
+    }
+  ],
+  "sweep": {
+    "key": "761,interconnectedness",
+    "op": "xor",
+    "offsets": "all",
+    "max_hits": 100
+  }
+}
