@@ -189,6 +189,66 @@ Drop a .py file in plugins/ (see plugins/example_plugin.py):
         """What it does."""
         return s.but(data=[(v + n) % 29 for v in s.data])
 
+## Unwrapping hidden images (plugin unwrap_image.py)
+
+plugins/unwrap_image.py adds the step unwrap_jpeg (bytes input). It cuts out JPEGs the way the 2014 Cicada dump had to be unwrapped:
+
+* forward: FF D8 FF ... FF D9
+* reversed: D9 FF ... FF D8 FF, then the segment is reversed
+* inverted: 00 27 00 ... 00 26, then every bit of the segment is flipped
+* boundary: the 2014 boundary FF D9 FF D8 FF, its reverse FF D8 FF D9 FF, and its inverse 00 26 00 27 00
+
+Each carved segment is walked marker by marker (defined markers C0-C2, C4, DB, DD, DA, FE, E0-EF; whether each
+declared length fits; whether it reaches SOS) and tried with PIL. The step fans out one output per segment,
+already unwrapped, and its tag says kind@start-end, length, valid and opens.
+
+    python lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text \
+        --step xor:file=interconnectedness;offset=0..1000 --step unwrap_jpeg --log all
+
+Parameters: kinds=all (default; or boundary, or e.g. forward+reversed), ends=first (nearest end) | all (every end),
+min_len=4, keep=segments | report (report leaves the input unchanged and lists the records in the tag).
+From Python: carve(data, kinds, ends) returns the records (kind, start, end, length, raw_hex, hex, walk, valid, opens).
+Synthetic check: python unwrap_synth_test.py
+
+### Ranges: start and stop somewhere other than the header and footer
+
+By default each segment runs from its header through its footer. The range options let you cut out only part of
+that, or keep reading past the footer, so you can grab data between markers without taking all of it.
+
+* start=header (default, the header is included)
+* start=after: begin right after the 3-byte header (FF D8 FF, or 00 27 00 when inverted)
+* start=+N or start=-N: N bytes after or before the header start (start=5 means +5)
+* start=abs:N: begin at absolute position N
+* stop=footer (default, the footer is included)
+* stop=before_footer: end just before the 2-byte footer
+* stop=len:N: take exactly N bytes from the start point
+* stop=bytes:HEX: end at the first occurrence of these bytes at or after the start point. The match is left out
+  by default; add :include to keep it (stop=bytes:FFD9:include). If the bytes never occur, the cut runs to the end.
+* stop=abs:N: end before absolute position N; stop=abs:N:include ends after it
+* stop=eof: everything from the start point to the end of the stream
+* stop=next_header: end just before the next header of the same kind (or the end of the stream if there is none)
+* skip=N: move the start point N more bytes forward
+* max_len=N: keep at most N bytes
+
+Orientation: all offsets are counted in the unwrapped view, read the way the image reads. For forward segments
+that is the input as is. For inverted segments it is the input with every bit flipped, which has the same
+positions. For reversed segments it is the whole input reversed, so positions run from the end of the input:
+unwrapped position u = length - 1 - input position, and "forward" means toward the start of the input.
+
+Records: start/end are the span in the input that the cut came from (start inclusive, end exclusive), as before.
+ustart/uend are the cut in unwrapped coordinates. seg_start/seg_end and useg_start/useg_end are the full
+header-to-footer segment in input and unwrapped coordinates. stop_found is false when a bytes: or next_header
+stop was not found. With any range option set, each output tag adds seg<start>-<end> and u<ustart>-<uend>.
+A cut shorter than min_len is dropped. Range options do not change boundary records.
+Values can be swept with commas, as usual:
+
+    python lpknife.py run --pages 29 --step bytes:enc=index_hex_text \
+        --step xor:file=interconnectedness;offset=0..1000 --step unwrap_jpeg:start=after;stop=bytes:FFD9 --log all
+    ... --step unwrap_jpeg:start=after;stop=eof
+    ... --step unwrap_jpeg:stop=len:16,len:32,len:64
+    ... --step unwrap_jpeg:kinds=reversed;start=-4;stop=next_header
+    ... --step unwrap_jpeg:start=after;stop=before_footer;keep=report
+
 ## Limits
 
 * Page transcription is only as good as master.txt.
