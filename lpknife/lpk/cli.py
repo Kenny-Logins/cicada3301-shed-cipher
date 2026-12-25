@@ -3,7 +3,7 @@ from .core import STEPS, load_all
 from .data import ROOT, select_pages, status, load_unit
 from .score import METRICS, MAGICS
 from . import engine
-from banner import BANNER
+from .banner import BANNER
 
 
 def load_preset(name):
