@@ -2,7 +2,7 @@ import sys, io, os, random
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import importlib.util
 from PIL import Image
-spec = importlib.util.spec_from_file_location('uw', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plugins/unwrap_image.py')
+spec = importlib.util.spec_from_file_location('uw', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plugins/unwrap_image.py'))
 uw = importlib.util.module_from_spec(spec)
 from lpk.core import load_all; load_all(); spec.loader.exec_module(uw)
 buf = io.BytesIO(); Image.new('RGB', (16, 16), (200, 30, 90)).save(buf, 'JPEG', quality=80); J = buf.getvalue()
