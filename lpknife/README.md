@@ -344,3 +344,27 @@ python lpknife.py log list --verdict lead --page 65
 python lpknife.py log set <hash> --verdict dead --notes "checked against controls"
 python lpknife.py log export --format csv --out tried_export.csv
 ```
+
+## Comprehensive Analysis music steps (plugin `plugins/comprehensive_music.py`)
+
+Steps for the musical-scale and prime-mapping ideas (section 3.2 and the four theories in 3.4). They show up in the Workbench palette under the **music** group.
+
+| Step | What it does | Main parameters |
+|------|--------------|-----------------|
+| `dyad` | Rune pairs -> dyad value. The doc's example: F-U decimals 0,1 -> interval 1; primes 2,3 -> product 6 | `measure` index_diff, index_sum, index_circle12, prime_diff, prime_sum, prime_product, prime_ratio_cents, prime_ratio_semitones; `pair` slide/block; `within` all/word/line; `lag`; `direction` fwd/back; `abs`; `out_mod` (29) |
+| `harmonic_pair` | Rune pair -> ratio of GP primes -> nearest just interval (1:1, 16:15, 9:8, 6:5, 5:4, 4:3, 45:32, 3:2, 8:5, 5:3, 9:5, 15:8, 2:1) | `octave` reduce/keep; `out` semitones, ratio_num, ratio_den, octaves; pair/within/lag as above |
+| `prime_interval` | Rune -> GP prime -> interval | `mode` ordinal (doc table = rune index), prime_index, prime_value, prime_minus_2, totient; `mod` (12 or 0); `base`; `out_mod` |
+| `midi_map` | MIDI = base + (prime-2) mod 12 | `mode` formula, example (doc's worked example = rune index mod 12), prime_mod12; `base`; `out` pc/midi |
+| `scale_key` | Ian Ring scale bits / pitch classes / steps as a repeating key | `scale` (757...), `root`, `source` bits, bits_rooted, pcs, degrees, steps; `bit_order` lsb/msb; `phase`; `op` sub/add/beaufort/xor/key; `advance` rune/word |
+| `rune_scale` | Rune -> pitch class -> degree in a scale | `pitch` index_mod12, prime_formula, prime_mod12; `scale`; `root`; `oos` nearest/keep/mark; `out` degree/pc/shift |
+
+Where the document is ambiguous, the alternatives are parameters (see each step's docstring: `python lpknife.py list steps`).
+
+Presets `presets/ca_*.json` (category `comprehensive`) appear in the Workbench preset library under **Comprehensive Analysis**:
+
+```bash
+python lpknife.py run --preset ca_s32_dyad_interval --pages 16-71
+python lpknife.py run --pages 16-71 --step "dyad:measure=index_diff,prime_product;pair=slide,block" --step "stream:source=prime_minus_1;op=add"
+```
+
+Some presets are narrowed so they stay under the Workbench sweep cap of 5,000 combinations. Their `cli_full_sweep` field gives the full range for the CLI.

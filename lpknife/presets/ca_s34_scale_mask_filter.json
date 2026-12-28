@@ -1,0 +1,17 @@
+{
+  "name": "ca_s34_scale_mask_filter",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.4 Theory 4] Scale bits as keep/drop positions (instruction-set chain): mask by scale bits -> totient add -> regroup by word (UI-sized: mask 757 only; for 3301/721 run the CLI)",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "mask_chain",
+      "steps": [
+        "mask:mask=757;phase=0..11;keep=0,1",
+        "stream:source=prime_minus_1;op=add,sub",
+        "group:by=word"
+      ]
+    }
+  ],
+  "cli_full_sweep": "mask=757,761,3301,721"
+}

@@ -24,7 +24,7 @@ const GROUP_ORDER = [
 const state = {
   tab: 'workbench',
   meta: null,
-  presets: { known_solves: [], theoretical: [], leads: [], user: [] },
+  presets: { known_solves: [], theoretical: [], comprehensive: [], leads: [], user: [] },
   presetTab: 'known_solves',
   paletteQuery: '',
   paletteGroup: 'all',
@@ -355,6 +355,7 @@ function renderPresetLibrary() {
   const tabDefs = [
     ['known_solves', `Known Solves (${pr.known_solves.length})`],
     ['theoretical', `Theoretical (${pr.theoretical.length})`],
+    ['comprehensive', `Comprehensive Analysis (${(pr.comprehensive || []).length})`],
     ['leads', `Tried-Log Leads (${pr.leads.length})`],
     ['user', `User Saved (${pr.user.length})`],
   ];

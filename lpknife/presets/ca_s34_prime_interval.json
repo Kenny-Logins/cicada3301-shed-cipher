@@ -1,0 +1,14 @@
+{
+  "name": "ca_s34_prime_interval",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.4 Theory 1] Prime-to-interval mapping: ordinal (doc table), prime index, prime value, prime-2, totient; mod 12 or raw; then read mod 29",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "prime_interval",
+      "steps": [
+        "prime_interval:mode=ordinal,prime_index,prime_value,prime_minus_2,totient;mod=0,12;base=0;out_mod=29"
+      ]
+    }
+  ]
+}

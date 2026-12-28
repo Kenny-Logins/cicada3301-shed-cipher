@@ -1,0 +1,21 @@
+{
+  "name": "ca_s43_atbash_caesar",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 4.3 Step 2] Initial decryption: atbash, all Caesar shifts, atbash + shift",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "shift",
+      "steps": [
+        "shift:b=0..28"
+      ]
+    },
+    {
+      "name": "atbash_shift",
+      "steps": [
+        "atbash",
+        "shift:b=0..28"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "ca_s34_scale_key_757",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.3 / 3.4 Theory 4] Scale 757 bits (LSB/MSB), rooted bits, pitch classes and scale steps as a repeating key; sub/add/beaufort/xor; phase 0..11 (UI-sized: scale 757, sources bits,pcs, bit order lsb, phases 0..5 only; for 761/3301/721 and bits_rooted run the CLI)",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "scale_key",
+      "steps": [
+        "scale_key:scale=757;source=bits,pcs;bit_order=lsb;phase=0..5;op=sub,add,beaufort,xor;advance=rune"
+      ]
+    }
+  ],
+  "cli_full_sweep": "scale=757,761,3301,721;source=bits,bits_rooted,pcs,steps;bit_order=lsb,msb"
+}

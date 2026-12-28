@@ -1,0 +1,15 @@
+{
+  "name": "ca_s43_totient_shifts",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 4.3 Step 4] Totient shifts: decimal - phi(p_i) with the totient / prime-1 keystream, start 0..28 (UI-sized: start 0..14; for 0..28 run the CLI)",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "totient",
+      "steps": [
+        "stream:source=prime_minus_1,totient;start=0..14;op=sub,add"
+      ]
+    }
+  ],
+  "cli_full_sweep": "start=0..28"
+}

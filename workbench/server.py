@@ -374,7 +374,7 @@ def _repo_presets():
                 out.append({
                     'id': f.stem,
                     'name': f.stem.replace('_', ' '),
-                    'category': 'theoretical',
+                    'category': p.get('category', 'theoretical'),
                     'description': p.get('description', ''),
                     'pages': str(p.get('pages', '')),
                     'concat': bool(p.get('concat', False)),
@@ -407,9 +407,11 @@ def _categorized_presets():
             'steps': [{'step': s['step'], **(s.get('params') or {})} for s in (rec.get('steps') or [])],
             'score': e.get('best_score'),
         })
+    repo = _repo_presets()
     return {
         'known_solves': KNOWN_SOLVES,
-        'theoretical': THEORETICAL_PRESETS + _repo_presets(),
+        'theoretical': THEORETICAL_PRESETS + [p for p in repo if p.get('category') != 'comprehensive'],
+        'comprehensive': [p for p in repo if p.get('category') == 'comprehensive'],
         'leads': leads,
         'user': UserPresetStore().list(),
     }

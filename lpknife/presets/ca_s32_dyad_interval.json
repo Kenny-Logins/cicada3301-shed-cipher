@@ -1,0 +1,14 @@
+{
+  "name": "ca_s32_dyad_interval",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.2] Dyad mapping: rune pairs -> decimal interval (doc example F-U 0,1 -> 1 semitone). Sweep slide/block pairs, within all/word, fwd/back, signed/abs",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "dyad_interval",
+      "steps": [
+        "dyad:measure=index_diff;pair=slide,block;within=all,word;direction=fwd,back;abs=false,true;out_mod=29"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "ca_s32_dyad_then_totient",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.2 + parable] Dyad interval / prime product, then totient keystream (prime_minus_1) sub/add, regroup by original words",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "dyad_totient",
+      "steps": [
+        "dyad:measure=index_diff,prime_product;pair=slide;within=all",
+        "stream:source=prime_minus_1;op=sub,add",
+        "group:by=word"
+      ]
+    }
+  ]
+}

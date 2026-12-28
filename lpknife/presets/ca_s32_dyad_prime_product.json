@@ -1,0 +1,14 @@
+{
+  "name": "ca_s32_dyad_prime_product",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.2] Dyad mapping: rune pairs -> product of GP primes (doc example 2*3 = 6), mod 29",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "dyad_product",
+      "steps": [
+        "dyad:measure=prime_product;pair=slide,block;within=all,word;out_mod=29"
+      ]
+    }
+  ]
+}

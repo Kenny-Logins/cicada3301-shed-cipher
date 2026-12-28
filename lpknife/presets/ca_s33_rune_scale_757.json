@@ -1,0 +1,15 @@
+{
+  "name": "ca_s33_rune_scale_757",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.3] Rune -> pitch class -> degree in Ian Ring scale 757 (Lipsean Mode 2), all roots; out-of-scale nearest/keep/mark (UI-sized: roots 0..1; for roots 0..11 run the CLI)",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "rune_scale",
+      "steps": [
+        "rune_scale:pitch=index_mod12,prime_formula,prime_mod12;scale=757;root=0..1;oos=nearest,keep,mark;out=degree,pc,shift;out_mod=29"
+      ]
+    }
+  ],
+  "cli_full_sweep": "root=0..11"
+}

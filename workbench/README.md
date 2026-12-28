@@ -49,3 +49,7 @@ docker compose -f workbench/compose.yaml up -d
 ## Local security
 
 Keep the server bound to loopback (`127.0.0.1`). It has no authentication and runs local LPKnife pipelines on trusted repository data.
+
+## Comprehensive Analysis presets and music modules
+
+The preset library has a **Comprehensive Analysis** tab. It holds `lpknife/presets/ca_*.json`, the presets whose `"category"` is `"comprehensive"`. The palette group **music** contains the new steps `dyad`, `harmonic_pair`, `prime_interval`, `midi_map`, `scale_key` and `rune_scale` (see `lpknife/README.md`).

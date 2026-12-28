@@ -1,0 +1,14 @@
+{
+  "name": "ca_s32_harmonic_ratios",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.2 harmonic ratios / 3.4 Theory 3] Rune pair -> GP prime ratio -> nearest just interval (semitones, ratio numerator/denominator, octaves)",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "harmonic",
+      "steps": [
+        "harmonic_pair:pair=slide,block;within=all,word;octave=reduce,keep;out=semitones,ratio_num,ratio_den,octaves;out_mod=29"
+      ]
+    }
+  ]
+}

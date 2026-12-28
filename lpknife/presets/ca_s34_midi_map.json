@@ -1,0 +1,21 @@
+{
+  "name": "ca_s34_midi_map",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.4 Theory 2] MIDI note mapping: formula (prime-2) mod 12 and the doc's worked example (rune index mod 12); base 0..11; then scale degrees in 757",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "midi",
+      "steps": [
+        "midi_map:mode=formula,example,prime_mod12;base=0..11;out=pc"
+      ]
+    },
+    {
+      "name": "midi_degrees_757",
+      "steps": [
+        "midi_map:mode=formula,example;base=0;out=pc",
+        "rune_scale:pitch=index_mod12;scale=757;root=0..11;oos=nearest;out=degree"
+      ]
+    }
+  ]
+}

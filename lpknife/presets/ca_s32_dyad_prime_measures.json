@@ -1,0 +1,14 @@
+{
+  "name": "ca_s32_dyad_prime_measures",
+  "category": "comprehensive",
+  "description": "[Comprehensive Analysis 3.2] Dyad mapping: prime difference, prime sum, prime-ratio semitones/cents, index sum, index circle mod 12",
+  "pages": "16-71",
+  "pipelines": [
+    {
+      "name": "dyad_prime",
+      "steps": [
+        "dyad:measure=prime_diff,prime_sum,prime_ratio_semitones,prime_ratio_cents,index_sum,index_circle12;pair=slide,block;within=all,word;direction=fwd,back;out_mod=29"
+      ]
+    }
+  ]
+}
