@@ -49,6 +49,24 @@ Several scanned settings multiply.
     python lpknife.py list steps             # every step and its parameters
     python lpknife.py list readings          # or transforms, scorers, presets, pages
 
+## Mask, filter, regroup and read
+
+The chain *page runes -> mask or filter -> regroup and read* is two order steps.
+
+* `mask` keeps part of the stream. `mask` is an integer read as a `width`-bit pattern, leftmost bit first (757 = `001011110101`),
+  a literal bit string (`001011110101` or `bits:101`), `primes` (keep prime positions, 1-based) or `list:3-5-7` (explicit 1-based positions).
+  `phase` (0..width-1) shifts where the pattern starts, `keep=1|0` picks which bit value is kept (for `primes`/`list`, `keep=0` keeps the others),
+  `reverse_bits=true` reverses the pattern (2228 <-> 721), and `unit=rune|word|line` puts one mask bit on each rune, word or line.
+  Word and line breaks are carried across dropped runes, so later steps still see them.
+* `group` regroups what is left for reading: `size=N` (fixed blocks), `by=word|line` (the original word or line breaks over the kept runes),
+  or `columns=N` with `read=rows|cols` (write into a grid, read it back by rows or columns). The output text shows the group breaks.
+
+Mask and phase can be scanned like any other setting (`mask=757,721,2228,3301`, `phase=0..11`). Both steps appear in the wizard's step list.
+
+    python lpknife.py run --pages 65 --step "mask:mask=757;phase=10;keep=0" --step "stream:source=prime_minus_1;op=add" --step "group:by=word"
+    # 29 runes kept; text: EA P REA T THEOANG S OEN IAN EOF MEO OE NG NIAD E R GOEUS
+    python lpknife.py run --pages unsolved --step "mask:mask=757,721,2228,3301;phase=0..11;keep=0,1" --step "stream:source=prime_minus_1;op=add,sub"
+
 ## Where bits go in the chain
 
 A chain has up to five stages: **numbers** (runes 0..28, primes or notes) -> **mix** (keys, XOR, combine) ->

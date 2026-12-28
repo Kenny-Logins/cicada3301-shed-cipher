@@ -1,5 +1,6 @@
 """Arithmetic substitutions and order-of-reading transforms."""
 from .core import step, Stream
+import re
 from .data import PRIME_VALUES
 
 
@@ -195,3 +196,151 @@ def crab(s, mode, m):
     else:
         raise ValueError('unknown crab mode')
     return _num(s, list(out), m)
+
+
+# ------------------------------------------------------------ mask / filter, then regroup
+def _is_word_end(x):
+    return x != ''
+
+
+def _is_line_end(x):
+    return '/' in x or '\n' in x
+
+
+def _unit_ids(s, unit):
+    """Unit number (word or line) of each item, from the page delimiters."""
+    n = len(s.data)
+    if unit == 'rune':
+        return list(range(n))
+    if not s.seps:
+        raise ValueError(f'unit={unit} needs page delimiters (use it before steps that drop them)')
+    f = _is_word_end if unit == 'word' else _is_line_end
+    ids, u = [], 0
+    for i in range(n):
+        ids.append(u)
+        if i < len(s.seps) and f(s.seps[i]):
+            u += 1
+    return ids
+
+
+def _carry_seps(s, keep):
+    """Delimiters of the kept stream: everything between kept item j and kept item j+1 in the original,
+    so a word or line break that sat on a dropped item still shows between the kept neighbours."""
+    if not s.seps:
+        return None
+    out = []
+    for j, i in enumerate(keep):
+        end = keep[j + 1] if j + 1 < len(keep) else i + 1
+        out.append(''.join(s.seps[k] for k in range(i, min(end, len(s.seps)))))
+    return out
+
+
+def _pattern(mask, width, reverse_bits):
+    t = str(mask).strip()
+    if t.lower().startswith('bits:'):
+        t = t[5:]
+        if not t or set(t) - {'0', '1'}:
+            raise ValueError('bits: pattern must contain only 0 and 1')
+        bits = [int(c) for c in t]
+    elif re.fullmatch(r'[01]+', t) and (t.startswith('0') or len(t) == width):
+        bits = [int(c) for c in t]          # literal bit string, leftmost bit first
+    elif re.fullmatch(r'\d+', t):
+        v = int(t)
+        if v >= (1 << width):
+            raise ValueError(f'mask {v} needs more than width={width} bits')
+        bits = [(v >> (width - 1 - i)) & 1 for i in range(width)]   # MSB left, as written
+    else:
+        raise ValueError(f'bad mask {mask!r}')
+    return bits[::-1] if reverse_bits else bits
+
+
+
+@step('mask', 'order', accepts=ANY, params={
+    'mask': (757, 'integer as a width-bit pattern (757, 721, 2228, 3301) | bit string (001011110101 or bits:101) | primes | list:3-5-7 (1-based positions)'),
+    'width': (12, 'bits in the integer pattern'), 'phase': (0, 'rotate the pattern start by this many units'),
+    'keep': ('1', '1 | 0: keep units whose bit is 1 or 0 (primes/list: 0 keeps the others)'),
+    'reverse_bits': (False, 'reverse the pattern (2228 <-> 721)'),
+    'unit': ('rune', 'rune | word | line: one mask bit per rune, word or line')})
+def mask(s, mask, width, phase, keep, reverse_bits, unit):
+    """Mask / filter: lay a repeating bit pattern over the runes (or whole words or lines) and keep the units whose bit matches keep."""
+    keep = str(keep)
+    if keep not in ('0', '1'):
+        raise ValueError("keep must be '1' or '0'")
+    if unit not in ('rune', 'word', 'line'):
+        raise ValueError('unit must be rune, word or line')
+    width = int(width)
+    if width < 1:
+        raise ValueError('width must be >= 1')
+    n = len(s.data)
+    ids = _unit_ids(s, unit)
+    t = str(mask).strip().lower()
+    want = keep == '1'
+    if t == 'primes' or t.startswith('list:') or t.startswith('pos:'):
+        from .data import is_prime
+        if t == 'primes':
+            sel = lambda p: is_prime(p + 1)
+        else:
+            body = t.split(':', 1)[1]
+            pos = {int(x) for x in re.split(r'[-.,+ ]+', body) if x}
+            sel = lambda p: (p + 1) in pos
+        kept = [i for i in range(n) if sel(ids[i]) == want]
+    else:
+        bits = _pattern(mask, width, bool(reverse_bits))
+        w = len(bits)
+        kept = [i for i in range(n) if bits[(ids[i] + int(phase)) % w] == int(keep)]
+    out = _re(s, kept)
+    return out.but(seps=_carry_seps(s, kept))
+
+
+def _with_breaks(s, ends, mark='-'):
+    """Put a separator mark after each item index in ends (keeps existing delimiters otherwise)."""
+    n = len(s.data)
+    if mark == '-':          # fixed blocks / grid: the new groups replace the old word breaks
+        seps = [''] * n
+    else:
+        seps = list(s.seps) if s.seps and len(s.seps) == n else [''] * n
+    for i in range(n):
+        if i in ends and mark not in seps[i]:
+            seps[i] = seps[i] + mark
+    return seps
+
+
+@step('group', 'order', accepts=ANY, params={
+    'size': (None, 'fixed blocks of N items'), 'by': (None, 'word | line: restore the original word or line breaks over the kept items'),
+    'columns': (None, 'write into a grid this many columns wide'), 'read': ('rows', 'rows | cols: read the grid by rows or by columns')})
+def group(s, size, by, columns, read):
+    """Regroup for reading: fixed blocks, original word/line breaks, or a grid read by rows or columns. The text shows the group breaks."""
+    n = len(s.data)
+    if columns is not None:
+        cols = int(columns)
+        if cols < 1:
+            raise ValueError('columns must be >= 1')
+        if read not in ('rows', 'cols'):
+            raise ValueError('read must be rows or cols')
+        if read == 'rows':
+            order = list(range(n))
+            ends = {i for i in range(n) if (i + 1) % cols == 0}
+        else:
+            order, ends, c0 = [], set(), 0
+            for c in range(cols):
+                col = list(range(c, n, cols))
+                order += col
+                if col:
+                    ends.add(len(order) - 1)
+        out = _re(s, order)
+        base = s.but(seps=None) if read == 'cols' else s
+        return out.but(seps=_with_breaks(base.but(data=out.data, seps=None), ends))
+    if by is not None:
+        if by not in ('word', 'line'):
+            raise ValueError('by must be word or line')
+        if not s.seps or len(s.seps) != n:
+            raise ValueError(f'by={by} needs the page delimiters carried by mask (none on this stream)')
+        f = _is_word_end if by == 'word' else _is_line_end
+        ends = {i for i in range(n) if f(s.seps[i])}
+        return s.but(seps=_with_breaks(s, ends, '-' if by == 'word' else '/'))
+    if size is not None:
+        k = int(size)
+        if k < 1:
+            raise ValueError('size must be >= 1')
+        return s.but(seps=_with_breaks(s, {i for i in range(n) if (i + 1) % k == 0}))
+    raise ValueError('group needs size=N, by=word|line or columns=N')

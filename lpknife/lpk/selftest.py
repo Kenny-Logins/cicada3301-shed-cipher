@@ -72,6 +72,7 @@ def run():
     ok_all &= ok
     print(f"{'PASS' if ok else 'FAIL'}  5-layer Base32 reading (back, forward) = {got}")
     ok_all &= new_features()
+    ok_all &= mask_group_features()
     print('SELFTEST', 'PASSED' if ok_all else 'FAILED')
     return ok_all
 
@@ -166,4 +167,54 @@ def new_features():
           and run_(['letterswap:pairs=V=U;mode=swap'], Stream('text', 'UVA')).data == 'VUA')
     check('keyswap: ING=NG changes the key runes', run_(['vigenere:key=KING;keyswap=ING=NG']).data
           == run_(['vigenere:key=KNG']).data != run_(['vigenere:key=KING']).data)
+    return ok_all
+
+
+def mask_group_features():
+    """mask (filter) and group (regroup) chaining, checked against the seven-method analysis run."""
+    from .score import views
+    ok_all = True
+
+    def check(name, cond):
+        nonlocal ok_all
+        ok_all &= bool(cond)
+        print(f"{'PASS' if cond else 'FAIL'}  {name}")
+
+    def run_(steps, s):
+        return next(execute(compile_steps(steps), s))[1]
+
+    def flat(s):
+        return ''.join(ch for ch in views(s)[0].upper() if ch.isalpha())
+
+    vals, seps = data.load_unit([65])
+    p65 = Stream('num', vals, mod=29, seps=seps, page=65)
+    m = run_(['mask:mask=757;phase=10;keep=0'], p65)
+    t = run_(['stream:source=prime_minus_1;op=add'], m)
+    check(f'page 65 mask 757 phase 10 keep 0 keeps 29 runes ({len(m.data)})',
+          len(m.data) == 29 and flat(t) == 'EAPREATTHEOANGSOENIANEOFMEOOENGNIADERGOEUS')
+    check('mask 757 = literal bits 001011110101', run_(['mask:mask=001011110101;phase=10;keep=0'], p65).data == m.data
+          and run_(['mask:mask=bits:001011110101;phase=10;keep=0'], p65).data == m.data)
+    check('reverse_bits: 2228 reversed = 721', run_(['mask:mask=2228;reverse_bits=true'], p65).data == run_(['mask:mask=721'], p65).data)
+    k1 = run_(['mask:mask=757;phase=10;keep=1'], p65)
+    check('keep 1 and keep 0 split the page', len(k1.data) + len(m.data) == len(vals))
+    check('mask=primes = primepos', run_(['mask:mask=primes'], p65).data == run_(['primepos'], p65).data)
+    check('mask=list:3-5-7 keeps positions 3, 5, 7', run_(['mask:mask=list:3-5-7'], p65).data == [vals[2], vals[4], vals[6]])
+    n = len(list(execute(compile_steps(['mask:mask=757,721,2228,3301;phase=0..11;keep=0,1']), p65)))
+    check(f'mask/phase/keep scan enumerates 4 x 12 x 2 = {n}', n == 96)
+    wm = run_(['mask:mask=757;unit=word'], p65)
+    lm = run_(['mask:mask=757;unit=line'], p65)
+    check(f'unit=word / unit=line keep whole words / lines ({len(wm.data)}, {len(lm.data)} runes)',
+          0 < len(lm.data) <= len(wm.data) < len(vals) and wm.seps is not None)
+    g = run_(['group:by=word'], t)
+    gw = views(g)[0]
+    check(f'group by=word shows the word breaks: {gw!r}'.replace('\n', ' '), g.data == t.data and ' ' in gw.strip())
+    gsz = run_(['group:size=5'], m)
+    gseps = [i for i, x in enumerate(gsz.seps) if x]
+    check(f'group size=5 breaks after items {gseps}', gsz.data == m.data and gseps == [4, 9, 14, 19, 24])
+    gr = run_(['group:columns=5;read=rows'], m)
+    gc = run_(['group:columns=5;read=cols'], m)
+    check('group grid: rows keeps order, cols reads down the columns',
+          gr.data == m.data and gc.data == [m.data[r * 5 + c] for c in range(5) for r in range(6) if r * 5 + c < 29])
+    b = Stream('bytes', bytes(range(24)))
+    check('mask accepts bytes', len(run_(['mask:mask=757;keep=0'], b).data) < 24)
     return ok_all

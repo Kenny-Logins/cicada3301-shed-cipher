@@ -66,6 +66,8 @@ def _scalar(s):
         return s
     t = s.strip()
     if re.fullmatch(r'-?\d+', t):
+        if len(t) > 1 and t.startswith('0'):
+            return t          # leading zero: keep as text (a literal bit string such as 001011110101)
         return int(t)
     if t.lower() in ('true', 'false'):
         return t.lower() == 'true'
