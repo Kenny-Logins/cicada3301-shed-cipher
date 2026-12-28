@@ -1,4 +1,4 @@
-/* LPKnife Workbench — Frontend Application (Offline-First, Zero Dependencies) */
+/* LPKnife Workbench v2 — Visual Module Chain Builder & Cicada 3301 Terminal UI (Offline-First) */
 const $ = (q, el = document) => el.querySelector(q);
 const $$ = (q, el = document) => [...el.querySelectorAll(q)];
 const esc = (x) => String(x ?? '')
@@ -8,7 +8,7 @@ const esc = (x) => String(x ?? '')
   .replaceAll('"', '&quot;');
 
 const TABS = [
-  { id: 'workbench', num: '01', label: 'Chain Workbench' },
+  { id: 'workbench', num: '01', label: 'Chain Builder' },
   { id: 'tried', num: '02', label: 'Tried Log' },
   { id: 'pages', num: '03', label: 'Page Explorer' },
   { id: 'results', num: '04', label: 'Results & Runs' },
@@ -24,12 +24,17 @@ const GROUP_ORDER = [
 const state = {
   tab: 'workbench',
   meta: null,
+  presets: { known_solves: [], theoretical: [], leads: [], user: [] },
+  presetTab: 'known_solves',
+  paletteQuery: '',
+  paletteGroup: 'all',
   pages: [],
   pageDetail: null,
   currentPage: 65,
   pageViewMode: 'sbs',
   resources: {},
   cliRuns: [],
+  dragPayload: null,
   chain: {
     pages: '65',
     concat: false,
@@ -59,12 +64,14 @@ const state = {
 
 function toast(msg, kind = '') {
   const el = $('#toast');
+  if (!el) return;
   el.textContent = msg || '';
   el.className = kind;
 }
 
 function setStatus(text, busy = false) {
   const el = $('#server-status');
+  if (!el) return;
   el.textContent = (busy ? '◉ ' : '● ') + text;
   el.classList.toggle('busy', busy);
 }
@@ -184,6 +191,19 @@ function getStepDef(name) {
   return state.meta?.steps.find(s => s.name === name);
 }
 
+function makeStepObj(name) {
+  const sd = getStepDef(name);
+  const params = {};
+  if (sd) {
+    for (const p of sd.params) {
+      if (p.default !== null && p.default !== undefined && p.default !== '' && String(p.default).toLowerCase() !== 'none') {
+        params[p.name] = String(p.default);
+      }
+    }
+  }
+  return { step: name, enabled: true, params };
+}
+
 function buildCliPreview() {
   const c = state.chain;
   const parts = ['python lpknife/lpknife.py run', '--pages ' + (c.pages || '65')];
@@ -200,7 +220,9 @@ function buildCliPreview() {
     for (const [k, v] of Object.entries(st.params || {})) {
       if (v === '' || v === null || v === undefined) continue;
       const def = sd?.params.find(p => p.name === k)?.default;
-      if (String(v) !== String(def)) kvs.push(k + '=' + v);
+      if (String(v) !== String(def) && !(String(v).toLowerCase() === 'none' && def == null)) {
+        kvs.push(k + '=' + v);
+      }
     }
     parts.push(kvs.length ? '--step "' + st.step + ':' + kvs.join(';') + '"' : '--step "' + st.step + '"');
   }
@@ -243,14 +265,8 @@ function renderSideBySide(tokens) {
     const br = t.br || '';
     const isLine = br.includes('\n');
     const isWord = isLine || br.includes(' ') || br.includes('.') || br.includes('/');
-    if (isWord) {
-      curLine.push(curWord);
-      curWord = [];
-    }
-    if (isLine) {
-      lines.push(curLine);
-      curLine = [];
-    }
+    if (isWord) { curLine.push(curWord); curWord = []; }
+    if (isLine) { lines.push(curLine); curLine = []; }
   }
   if (curWord.length) curLine.push(curWord);
   if (curLine.length) lines.push(curLine);
@@ -258,7 +274,7 @@ function renderSideBySide(tokens) {
   return '<div class="sbs-wrap">' + lines.map(line =>
     '<div class="sbs-line">' + line.map(word =>
       '<div class="sbs-word">' + word.map(t =>
-        `<span class="sbs-tok" title="Index ${t.i} · Prime ${t.p}"><span class="r">${esc(t.r)}</span><span class="l">${esc(t.l)}</span><span class="p">${t.p}</span></span>`
+        `<span class="sbs-tok" title="Index ${t.i} · Prime ${t.p}"><span class="r runic">${esc(t.r)}</span><span class="l">${esc(t.l)}</span><span class="p">${t.p}</span></span>`
       ).join('') + '</div>'
     ).join('') + '</div>'
   ).join('') + '</div>';
@@ -268,9 +284,7 @@ function renderNav() {
   $('#nav').innerHTML = TABS.map(t =>
     `<button data-tab="${t.id}" class="${state.tab === t.id ? 'active' : ''}" title="${t.label}"><b>${t.num}</b><span>${t.label}</span></button>`
   ).join('');
-  $$('#nav button').forEach(btn => {
-    btn.onclick = () => go(btn.dataset.tab);
-  });
+  $$('#nav button').forEach(btn => { btn.onclick = () => go(btn.dataset.tab); });
 }
 
 function go(tabId) {
@@ -292,37 +306,153 @@ function renderCurrentTab() {
 }
 
 // =========================================================================
-// 01 · CHAIN WORKBENCH
+// 01 · VISUAL MODULE CHAIN BUILDER + CATEGORIZED PRESET LIBRARY
 // =========================================================================
-function renderWorkbench() {
-  const c = state.chain;
-  const combosEst = estimateCombos();
-  const presets = state.meta?.presets || [];
+function applyPresetObject(p, autoRun = false) {
+  state.chain.pages = String(p.pages ?? '65');
+  state.chain.concat = Boolean(p.concat);
+  state.chain.runes = p.runes || '';
+  state.chain.lines = p.lines || '';
+  state.chain.section = p.section || '';
+  state.chain.letters = p.letters || '';
+  const rawSteps = p.steps || (p.pipelines && p.pipelines[0]?.steps) || [];
+  state.chain.steps = rawSteps.map(s => {
+    if (typeof s === 'string') {
+      const [sname, rest = ''] = s.split(':');
+      const params = {};
+      if (rest) {
+        for (const part of rest.split(';')) {
+          const eq = part.indexOf('=');
+          if (eq > 0) params[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
+        }
+      }
+      return { step: sname.trim(), enabled: true, params };
+    }
+    const d = { ...s };
+    const sname = d.step || d.name;
+    const enabled = d.enabled !== false;
+    const srcParams = (d.params && typeof d.params === 'object') ? d.params : (() => {
+      const out = {};
+      for (const [k, v] of Object.entries(d)) {
+        if (!['step', 'name', 'enabled'].includes(k)) out[k] = v;
+      }
+      return out;
+    })();
+    const params = {};
+    for (const [k, v] of Object.entries(srcParams)) {
+      if (v !== null && v !== undefined) params[k] = String(v);
+    }
+    return { step: sname, enabled, params };
+  });
+  state.runResponse = null;
+  toast(`Loaded preset "${p.name || p.id}".`, 'ok');
+  renderWorkbench();
+  if (autoRun) executeChain();
+}
 
+function renderPresetLibrary() {
+  const pr = state.presets;
+  const tabDefs = [
+    ['known_solves', `Known Solves (${pr.known_solves.length})`],
+    ['theoretical', `Theoretical (${pr.theoretical.length})`],
+    ['leads', `Tried-Log Leads (${pr.leads.length})`],
+    ['user', `User Saved (${pr.user.length})`],
+  ];
+  const items = pr[state.presetTab] || [];
+
+  return `
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Preset Library</h2>
+        <div class="row">
+          <button class="sm accent-btn" id="btn-save-user-preset">+ Save Current Chain</button>
+          <a href="/api/user-presets/export" download><button class="sm">Export Saved JSON</button></a>
+          <label class="sm" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel-2);font-size:12px">
+            Import JSON <input type="file" id="inp-import-presets" accept=".json" style="display:none">
+          </label>
+        </div>
+      </div>
+
+      <div class="preset-tabs">
+        ${tabDefs.map(([id, lbl]) => `<button class="sm ${state.presetTab === id ? 'primary' : ''}" data-ptab="${id}">${lbl}</button>`).join('')}
+      </div>
+
+      <div class="preset-grid">
+        ${items.length ? items.map((p, idx) => `
+          <div class="preset-card">
+            <div>
+              <div class="row-between" style="gap:6px;margin-bottom:4px">
+                <span class="preset-card-title">${esc(p.name)}</span>
+                <span class="pill">p${esc(p.pages || '?')}</span>
+              </div>
+              <div class="preset-card-desc">${esc(p.description || (p.steps || []).map(s => s.step || s).join(' → ') || 'Plain runes')}</div>
+            </div>
+            <div class="row-between">
+              <div class="row" style="gap:5px">
+                <button class="sm accent-btn pr-load" data-pidx="${idx}">Load</button>
+                <button class="sm primary pr-run" data-pidx="${idx}">Load &amp; Run</button>
+              </div>
+              ${state.presetTab === 'user' ? `
+                <div class="row" style="gap:4px">
+                  <button class="sm pr-rename" data-pid="${esc(p.id)}" title="Rename">✎</button>
+                  <button class="sm danger pr-del" data-pid="${esc(p.id)}" title="Delete">✕</button>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `).join('') : `<p style="margin:8px 0">No presets in this section yet.${state.presetTab === 'user' ? ' Build a chain below and click "+ Save Current Chain".' : ''}</p>`}
+      </div>
+    </div>
+  `;
+}
+
+function renderPaletteItems() {
+  const q = state.paletteQuery.trim().toLowerCase();
+  const grp = state.paletteGroup;
   const byGroup = {};
   for (const s of (state.meta?.steps || [])) {
+    if (grp !== 'all' && s.group !== grp) continue;
+    if (q && !s.name.toLowerCase().includes(q) && !s.doc.toLowerCase().includes(q) && !s.group.toLowerCase().includes(q)) continue;
     (byGroup[s.group] ||= []).push(s);
   }
   const orderedGroups = [
     ...GROUP_ORDER.filter(g => byGroup[g]),
     ...Object.keys(byGroup).filter(g => !GROUP_ORDER.includes(g)).sort(),
   ];
+  if (!orderedGroups.length) return '<p style="font-size:12px;margin-top:8px">No matching modules.</p>';
+
+  return orderedGroups.map(g => `
+    <div class="pal-group-title">${esc(g)} (${byGroup[g].length})</div>
+    ${byGroup[g].map(s => `
+      <div class="mod-chip" draggable="true" data-mod="${esc(s.name)}" title="${esc(s.doc)}">
+        <div class="mod-chip-info">
+          <div class="mod-chip-name"><span class="mod-grip">⋮⋮</span>${esc(s.name)}</div>
+          <div class="mod-chip-doc">${esc(s.doc)}</div>
+        </div>
+        <button type="button" class="mod-add-btn" data-add-mod="${esc(s.name)}" title="Add ${esc(s.name)} to chain">+</button>
+      </div>
+    `).join('')}
+  `).join('');
+}
+
+function renderWorkbench() {
+  const c = state.chain;
+  const combosEst = estimateCombos();
+  const allGroups = [...new Set((state.meta?.steps || []).map(s => s.group))];
+  const orderedAllGroups = [
+    ...GROUP_ORDER.filter(g => allGroups.includes(g)),
+    ...allGroups.filter(g => !GROUP_ORDER.includes(g)).sort(),
+  ];
+  const trace = state.runResponse?.step_trace || null;
 
   $('#view').innerHTML = `
     <section class="hero">
-      <div class="hero-kicker">Cicada 3301 &nbsp;·&nbsp; Liber Primus Cipher Engine &nbsp;·&nbsp; ${state.meta?.steps.length || 0} Steps Loaded</div>
-      <h1>LPKnife Chain Workbench</h1>
-      <p>Chain page runes through masks, filters, prime streams, substitutions, and groupings. Every run is hashed and logged so dead recipes can be skipped on future sweeps while keeping every raw output preserved.</p>
-      <div class="hero-actions">
-        <button class="primary" id="btn-preset-p65">▶ Load p65 Mask 757 Lead</button>
-        <button class="amber-btn" id="btn-preset-sweep96">⚡ Load p65 96-Combo Mask Sweep</button>
-        <button id="btn-preset-p72">✓ Load Solved p72 Calibration</button>
-        <select id="preset-select" aria-label="Load preset">
-          <option value="">Load any preset…</option>
-          ${presets.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.pages ? ' (p' + esc(p.pages) + ')' : ''}</option>`).join('')}
-        </select>
-      </div>
+      <div class="hero-kicker">Cicada 3301 &nbsp;·&nbsp; Liber Primus Cipher Engine &nbsp;·&nbsp; ${state.meta?.steps.length || 0} Modules Ready</div>
+      <h1>LPKnife Visual Chain Builder</h1>
+      <p>Drag modules from the palette onto the chain rail (or tap <b>+</b> on mobile), configure parameters or sweeps, load verified solves &amp; saved presets, and run directly against the Liber Primus transcription.</p>
     </section>
+
+    ${renderPresetLibrary()}
 
     <div class="panel">
       <div class="panel-head">
@@ -366,57 +496,83 @@ function renderWorkbench() {
 
     <div class="panel">
       <div class="panel-head">
-        <h2>2. Step Chain <span class="pill crimson">${c.steps.filter(s => s.enabled).length} active</span> <span class="pill lead">${combosEst.toLocaleString()} combo${combosEst === 1 ? '' : 's'}</span></h2>
+        <h2>2. Visual Module Chain <span class="pill lead">${c.steps.filter(s => s.enabled).length} active</span> <span class="pill">${combosEst.toLocaleString()} combo${combosEst === 1 ? '' : 's'}</span></h2>
         <div class="row">
-          <select id="add-step-select" aria-label="Select step to add">
-            <option value="">+ Add step to chain…</option>
-            ${orderedGroups.map(g =>
-              `<optgroup label="${esc(g.toUpperCase())}">${byGroup[g].map(s => `<option value="${esc(s.name)}">${esc(s.name)} — ${esc(s.doc.slice(0, 62))}</option>`).join('')}</optgroup>`
-            ).join('')}
+          <button class="sm danger" id="btn-clear-steps">Clear Rail</button>
+        </div>
+      </div>
+
+      <div class="builder-layout">
+        <div class="palette-box">
+          <label class="field-label">Module Palette (drag or tap +)</label>
+          <input id="pal-search" type="text" value="${esc(state.paletteQuery)}" placeholder="Search mask, stream, vigenere, prime…" style="width:100%;margin-bottom:8px">
+          <select id="pal-group" style="width:100%">
+            <option value="all" ${state.paletteGroup === 'all' ? 'selected' : ''}>All categories (${state.meta?.steps.length || 0})</option>
+            ${orderedAllGroups.map(g => `<option value="${esc(g)}" ${state.paletteGroup === g ? 'selected' : ''}>${esc(g.toUpperCase())}</option>`).join('')}
           </select>
-          <button class="sm amber-btn" id="btn-add-mask">+ mask</button>
-          <button class="sm amber-btn" id="btn-add-stream">+ stream</button>
-          <button class="sm amber-btn" id="btn-add-group">+ group</button>
-          <button class="sm danger" id="btn-clear-steps">Clear chain</button>
+          <div class="palette-list" id="palette-list">
+            ${renderPaletteItems()}
+          </div>
         </div>
-      </div>
 
-      <div id="chain-steps">
-        ${c.steps.length ? c.steps.map((st, idx) => renderStepCard(st, idx)).join('') : '<p>No steps in chain — running now will score the plain input runes. Add a step above (e.g. <code>mask</code>, <code>stream</code>, <code>group</code>).</p>'}
-      </div>
+        <div class="rail-box">
+          <div class="rail-terminal">
+            <span>INPUT · Liber Primus Page ${esc(c.pages || '65')}${c.concat ? ' (concat)' : ''}</span>
+            <span class="pill">mod 29 runes</span>
+          </div>
+          <div class="rail-connector">│ ▼</div>
 
-      <div class="cli-box" style="margin-top:12px">
-        <code id="cli-preview">${esc(buildCliPreview())}</code>
-        <button class="sm" id="btn-copy-cli">Copy CLI</button>
-      </div>
+          <div id="chain-rail">
+            ${c.steps.map((st, idx) => {
+              const stageTrace = trace && trace[idx + 1] ? trace[idx + 1] : null;
+              return renderStepCard(st, idx, stageTrace) + '<div class="rail-connector">│ ▼</div>';
+            }).join('')}
+          </div>
 
-      <div class="row-between" style="margin-top:14px; padding-top:14px; border-top:1px solid var(--line)">
-        <div class="row">
-          <button class="primary" id="btn-run-chain" ${state.running ? 'disabled' : ''}>
-            ${state.running ? '◉ Running…' : '▶ Run Chain / Sweep'}
-          </button>
-          <label class="check-inline" title="Skip concrete recipes already marked DEAD in tried_log.json">
-            <input type="checkbox" id="chk-skip-tried" ${c.skip_tried ? 'checked' : ''}>
-            Skip tried (dead)
-          </label>
-          <label class="check-inline" title="Force re-running recipes previously logged as dead">
-            <input type="checkbox" id="chk-override" ${!c.skip_tried ? 'checked' : ''}>
-            Override / force rerun
-          </label>
-          <label class="check-inline" title="Persist evaluated recipes into lpknife/tried_log.json">
-            <input type="checkbox" id="chk-log-tried" ${c.log_tried ? 'checked' : ''}>
-            Record to Tried Log
-          </label>
-        </div>
-        <div class="row">
-          <label class="check-inline">Rank:
-            <select id="sel-rank">
-              ${(state.meta?.metrics || ['quad']).map(m => `<option value="${m}" ${c.rank === m ? 'selected' : ''}>${m}</option>`).join('')}
-            </select>
-          </label>
-          <label class="check-inline">Top:
-            <input id="inp-top" type="number" min="1" max="200" value="${c.top}" style="width:72px">
-          </label>
+          <div class="rail-dropzone" id="rail-dropzone">
+            + Drop a module here to append to chain (or tap + in the palette)
+          </div>
+
+          <div class="rail-connector">│ ▼</div>
+          <div class="rail-terminal">
+            <span>OUTPUT · Quadgram Scorer · Calibration · Tried Log</span>
+            <span class="pill lead">rank: ${esc(c.rank)}</span>
+          </div>
+
+          <div class="cli-box" style="margin-top:14px">
+            <code id="cli-preview">${esc(buildCliPreview())}</code>
+            <button class="sm" id="btn-copy-cli">Copy CLI</button>
+          </div>
+
+          <div class="row-between" style="margin-top:14px; padding-top:14px; border-top:1px solid var(--line)">
+            <div class="row">
+              <button class="primary" id="btn-run-chain" ${state.running ? 'disabled' : ''}>
+                ${state.running ? '◉ Running…' : '▶ Run Chain / Sweep'}
+              </button>
+              <label class="check-inline" title="Skip concrete recipes already marked DEAD in tried_log.json">
+                <input type="checkbox" id="chk-skip-tried" ${c.skip_tried ? 'checked' : ''}>
+                Skip tried (dead)
+              </label>
+              <label class="check-inline" title="Force re-running recipes previously logged as dead">
+                <input type="checkbox" id="chk-override" ${!c.skip_tried ? 'checked' : ''}>
+                Override / force rerun
+              </label>
+              <label class="check-inline" title="Persist evaluated recipes into lpknife/tried_log.json">
+                <input type="checkbox" id="chk-log-tried" ${c.log_tried ? 'checked' : ''}>
+                Record to Tried Log
+              </label>
+            </div>
+            <div class="row">
+              <label class="check-inline">Rank:
+                <select id="sel-rank">
+                  ${(state.meta?.metrics || ['quad']).map(m => `<option value="${m}" ${c.rank === m ? 'selected' : ''}>${m}</option>`).join('')}
+                </select>
+              </label>
+              <label class="check-inline">Top:
+                <input id="inp-top" type="number" min="1" max="200" value="${c.top}" style="width:72px">
+              </label>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -424,10 +580,71 @@ function renderWorkbench() {
     <div id="run-output"></div>
   `;
 
-  $('#btn-preset-p65').onclick = () => loadPresetIntoChain('p65_mask757_lead', true);
-  $('#btn-preset-sweep96').onclick = () => loadPresetIntoChain('p65_mask_sweep_96', false);
-  $('#btn-preset-p72').onclick = () => loadPresetIntoChain('p72_solved_calibration', true);
-  $('#preset-select').onchange = (e) => { if (e.target.value) loadPresetIntoChain(e.target.value, false); };
+  // Bind Preset Library events
+  $$('[data-ptab]').forEach(b => b.onclick = () => { state.presetTab = b.dataset.ptab; renderWorkbench(); });
+  const activePresets = state.presets[state.presetTab] || [];
+  $$('.pr-load').forEach(b => b.onclick = () => applyPresetObject(activePresets[Number(b.dataset.pidx)], false));
+  $$('.pr-run').forEach(b => b.onclick = () => applyPresetObject(activePresets[Number(b.dataset.pidx)], true));
+
+  $('#btn-save-user-preset').onclick = async () => {
+    const name = prompt('Name for this saved chain preset:');
+    if (!name || !name.trim()) return;
+    const description = prompt('Optional short description:') || '';
+    try {
+      const res = await api('/api/user-presets', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: name.trim(),
+          description: description.trim(),
+          pages: c.pages, concat: c.concat, runes: c.runes,
+          lines: c.lines, section: c.section, letters: c.letters, steps: c.steps,
+        }),
+      });
+      state.presets.user = res.presets;
+      state.presetTab = 'user';
+      toast(`Saved preset "${res.preset.name}" to user_presets.json.`, 'ok');
+      renderWorkbench();
+    } catch (err) { toast('Save failed: ' + err.message, 'error'); }
+  };
+
+  $('#inp-import-presets').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      const res = await api('/api/user-presets/import', { method: 'POST', body: JSON.stringify(parsed) });
+      state.presets.user = res.presets;
+      state.presetTab = 'user';
+      toast(`Imported ${res.added} preset(s).`, 'ok');
+      renderWorkbench();
+    } catch (err) { toast('Import failed: ' + err.message, 'error'); }
+  };
+
+  $$('.pr-rename').forEach(b => b.onclick = async () => {
+    const pid = b.dataset.pid;
+    const cur = state.presets.user.find(x => x.id === pid);
+    const nextName = prompt('Rename preset:', cur?.name || '');
+    if (!nextName || !nextName.trim()) return;
+    try {
+      const res = await api('/api/user-presets/' + encodeURIComponent(pid), {
+        method: 'PATCH',
+        body: JSON.stringify({ name: nextName.trim() }),
+      });
+      state.presets.user = res.presets;
+      toast('Preset renamed.', 'ok');
+      renderWorkbench();
+    } catch (err) { toast(err.message, 'error'); }
+  });
+
+  $$('.pr-del').forEach(b => b.onclick = async () => {
+    const pid = b.dataset.pid;
+    if (!confirm('Delete this saved preset?')) return;
+    try {
+      const res = await api('/api/user-presets/' + encodeURIComponent(pid), { method: 'DELETE' });
+      state.presets.user = res.presets;
+      toast('Preset deleted.', 'ok');
+      renderWorkbench();
+    } catch (err) { toast(err.message, 'error'); }
+  });
 
   $('#inp-pages').oninput = (e) => { c.pages = e.target.value; refreshCliPreview(); };
   $('#inp-runes').oninput = (e) => { c.runes = e.target.value; refreshCliPreview(); };
@@ -435,33 +652,89 @@ function renderWorkbench() {
   $('#inp-letters').oninput = (e) => { c.letters = e.target.value; refreshCliPreview(); };
   $('#chk-concat').onchange = (e) => { c.concat = e.target.checked; refreshCliPreview(); };
   $('#btn-toggle-grid').onclick = () => { c.showPageGrid = !c.showPageGrid; renderWorkbench(); };
+  $$('#page-grid .pg-btn').forEach(btn => { btn.onclick = () => { c.pages = btn.dataset.pg; renderWorkbench(); }; });
+  $('#btn-clear-steps').onclick = () => { c.steps = []; state.runResponse = null; renderWorkbench(); };
 
-  $$('#page-grid .pg-btn').forEach(btn => {
-    btn.onclick = () => { c.pages = btn.dataset.pg; renderWorkbench(); };
-  });
-
-  const addStep = (name) => {
-    if (!name) return;
-    const sd = getStepDef(name);
-    const params = {};
-    if (sd) {
-      for (const p of sd.params) {
-        if (p.default !== null && p.default !== undefined && p.default !== '') {
-          params[p.name] = String(p.default);
-        }
-      }
-    }
-    c.steps.push({ step: name, enabled: true, params });
-    renderWorkbench();
+  const bindPalette = () => {
+    $$('#palette-list .mod-chip').forEach(chip => {
+      chip.ondragstart = (e) => {
+        state.dragPayload = { kind: 'palette', step: chip.dataset.mod };
+        e.dataTransfer.effectAllowed = 'copy';
+        e.dataTransfer.setData('text/plain', JSON.stringify(state.dragPayload));
+      };
+    });
+    $$('#palette-list .mod-add-btn').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        c.steps.push(makeStepObj(btn.dataset.addMod));
+        renderWorkbench();
+      };
+    });
   };
-  $('#add-step-select').onchange = (e) => { addStep(e.target.value); };
-  $('#btn-add-mask').onclick = () => addStep('mask');
-  $('#btn-add-stream').onclick = () => addStep('stream');
-  $('#btn-add-group').onclick = () => addStep('group');
-  $('#btn-clear-steps').onclick = () => { c.steps = []; renderWorkbench(); };
+  bindPalette();
+  $('#pal-search').oninput = (e) => {
+    state.paletteQuery = e.target.value;
+    $('#palette-list').innerHTML = renderPaletteItems();
+    bindPalette();
+  };
+  $('#pal-group').onchange = (e) => {
+    state.paletteGroup = e.target.value;
+    $('#palette-list').innerHTML = renderPaletteItems();
+    bindPalette();
+  };
 
-  $$('.step-card').forEach(card => {
+  const readDrag = (e) => {
+    if (state.dragPayload) return state.dragPayload;
+    try { return JSON.parse(e.dataTransfer.getData('text/plain')); } catch (_) { return null; }
+  };
+
+  const dz = $('#rail-dropzone');
+  dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drop-over'); };
+  dz.ondragleave = () => dz.classList.remove('drop-over');
+  dz.ondrop = (e) => {
+    e.preventDefault();
+    dz.classList.remove('drop-over');
+    const p = readDrag(e);
+    state.dragPayload = null;
+    if (!p) return;
+    if (p.kind === 'palette' && p.step) {
+      c.steps.push(makeStepObj(p.step));
+      renderWorkbench();
+    } else if (p.kind === 'stage' && typeof p.idx === 'number') {
+      const [moved] = c.steps.splice(p.idx, 1);
+      c.steps.push(moved);
+      renderWorkbench();
+    }
+  };
+
+  $$('#chain-rail .step-card').forEach(card => {
     const idx = Number(card.dataset.idx);
+    card.ondragstart = (e) => {
+      if (e.target.tagName === 'INPUT') { e.preventDefault(); return; }
+      state.dragPayload = { kind: 'stage', idx };
+      card.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', JSON.stringify(state.dragPayload));
+    };
+    card.ondragend = () => { card.classList.remove('dragging'); state.dragPayload = null; };
+    card.ondragover = (e) => { e.preventDefault(); card.classList.add('drop-over'); };
+    card.ondragleave = () => card.classList.remove('drop-over');
+    card.ondrop = (e) => {
+      e.preventDefault();
+      card.classList.remove('drop-over');
+      const p = readDrag(e);
+      state.dragPayload = null;
+      if (!p) return;
+      if (p.kind === 'palette' && p.step) {
+        c.steps.splice(idx, 0, makeStepObj(p.step));
+        renderWorkbench();
+      } else if (p.kind === 'stage' && typeof p.idx === 'number' && p.idx !== idx) {
+        const [moved] = c.steps.splice(p.idx, 1);
+        c.steps.splice(idx, 0, moved);
+        renderWorkbench();
+      }
+    };
+
     card.querySelector('.st-enable').onchange = (e) => { c.steps[idx].enabled = e.target.checked; renderWorkbench(); };
     card.querySelector('.st-up').onclick = () => {
       if (idx > 0) { [c.steps[idx - 1], c.steps[idx]] = [c.steps[idx], c.steps[idx - 1]]; renderWorkbench(); }
@@ -491,7 +764,7 @@ function renderWorkbench() {
     refreshCliPreview();
   };
   $('#chk-log-tried').onchange = (e) => { c.log_tried = e.target.checked; };
-  $('#sel-rank').onchange = (e) => { c.rank = e.target.value; };
+  $('#sel-rank').onchange = (e) => { c.rank = e.target.value; renderWorkbench(); };
   $('#inp-top').onchange = (e) => { c.top = Math.max(1, Math.min(200, Number(e.target.value) || 50)); };
   $('#btn-run-chain').onclick = () => executeChain();
 
@@ -503,13 +776,14 @@ function refreshCliPreview() {
   if (el) el.textContent = buildCliPreview();
 }
 
-function renderStepCard(st, idx) {
+function renderStepCard(st, idx, stageTrace) {
   const sd = getStepDef(st.step);
   const params = sd ? sd.params : [];
   return `
-    <div class="step-card ${st.enabled ? '' : 'disabled'}" data-idx="${idx}">
+    <div class="step-card ${st.enabled ? '' : 'disabled'}" draggable="true" data-idx="${idx}">
       <div class="step-card-head">
-        <div class="step-title">
+        <div class="step-title" title="Drag to reorder stage">
+          <span class="mod-grip">⋮⋮</span>
           <span class="step-num">${idx + 1}</span>
           <span>${esc(st.step)}</span>
           ${sd ? `<span class="pill">${esc(sd.group)}</span>` : ''}
@@ -538,45 +812,9 @@ function renderStepCard(st, idx) {
           }).join('')}
         </div>
       ` : '<small style="margin:0">No parameters</small>'}
+      ${stageTrace ? `<div class="step-live-preview" title="${esc(stageTrace.text || stageTrace.error || '')}">↳ stage out (${stageTrace.length ?? '?'} ${esc(stageTrace.kind || '')}): ${esc((stageTrace.text || stageTrace.error || '').replace(/\s+/g, ' '))}</div>` : ''}
     </div>
   `;
-}
-
-async function loadPresetIntoChain(name, autoRun = false) {
-  try {
-    const p = await api('/api/preset/' + encodeURIComponent(name));
-    state.chain.pages = String(p.pages ?? '65');
-    state.chain.concat = Boolean(p.concat);
-    state.chain.runes = p.runes || '';
-    state.chain.lines = p.lines || '';
-    state.chain.section = p.section || '';
-    state.chain.letters = p.letters || '';
-    const rawSteps = p.steps || (p.pipelines && p.pipelines[0]?.steps) || [];
-    state.chain.steps = rawSteps.map(s => {
-      if (typeof s === 'string') {
-        const [sname, rest = ''] = s.split(':');
-        const params = {};
-        if (rest) {
-          for (const part of rest.split(';')) {
-            const eq = part.indexOf('=');
-            if (eq > 0) params[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
-          }
-        }
-        return { step: sname.trim(), enabled: true, params };
-      }
-      const d = { ...s };
-      const sname = d.step || d.name;
-      delete d.step; delete d.name;
-      const params = {};
-      for (const [k, v] of Object.entries(d)) params[k] = String(v);
-      return { step: sname, enabled: true, params };
-    });
-    toast(`Loaded preset "${name}".`, 'ok');
-    renderWorkbench();
-    if (autoRun) executeChain();
-  } catch (err) {
-    toast('Preset error: ' + err.message, 'error');
-  }
 }
 
 async function executeChain() {
@@ -590,26 +828,21 @@ async function executeChain() {
     const resp = await api('/api/run', {
       method: 'POST',
       body: JSON.stringify({
-        pages: c.pages,
-        concat: c.concat,
-        runes: c.runes || null,
-        lines: c.lines || null,
-        section: c.section || null,
-        letters: c.letters || null,
-        rank: c.rank,
-        top: c.top,
-        skip_tried: c.skip_tried,
-        log_tried: c.log_tried,
+        pages: c.pages, concat: c.concat,
+        runes: c.runes || null, lines: c.lines || null,
+        section: c.section || null, letters: c.letters || null,
+        rank: c.rank, top: c.top, skip_tried: c.skip_tried, log_tried: c.log_tried,
         steps: c.steps.filter(s => s.enabled).map(s => ({ step: s.step, params: s.params })),
       }),
     });
     state.runResponse = resp;
     state.selectedResultIdx = 0;
     updateSidebarStats(resp.tried_stats);
+    api('/api/presets').then(pr => { state.presets = pr; }).catch(() => {});
     const sm = resp.summary;
     const skipNote = sm.skipped_dead ? ` · ${sm.skipped_dead} skipped (already dead)` : '';
     toast(`Done in ${sm.elapsed_ms} ms — ${sm.executed} executed${skipNote}.`, 'ok');
-    renderRunOutput();
+    renderWorkbench();
   } catch (err) {
     toast('Run error: ' + err.message, 'error');
   } finally {
@@ -645,7 +878,7 @@ function renderRunOutput() {
       ${renderCalibrationBar(summary.best_quad)}
 
       ${!results.length ? `
-        <p style="color:var(--amber-bright)">
+        <p style="color:var(--green-bright)">
           ${summary.skipped_dead > 0
             ? `All ${summary.skipped_dead} planned recipe(s) were skipped because they are already logged as DEAD. Check "Override / force rerun" above to re-evaluate them.`
             : 'No outputs produced for this chain.'}
@@ -655,16 +888,7 @@ function renderRunOutput() {
           <table>
             <thead>
               <tr>
-                <th>#</th>
-                <th>Page</th>
-                <th>Hash</th>
-                <th>Quad</th>
-                <th>Words</th>
-                <th>Cribs</th>
-                <th>IoC</th>
-                <th>Verdict</th>
-                <th>Steps</th>
-                <th>Plaintext (click row for full view)</th>
+                <th>#</th><th>Page</th><th>Hash</th><th>Quad</th><th>Words</th><th>Cribs</th><th>IoC</th><th>Verdict</th><th>Steps</th><th>Plaintext (click row for full view)</th>
               </tr>
             </thead>
             <tbody>
@@ -673,7 +897,7 @@ function renderRunOutput() {
                   <td>${i + 1}</td>
                   <td>p${esc(r.unit)}</td>
                   <td style="font-family:var(--mono);font-size:12px;color:var(--muted)">${esc(r.hash.slice(0, 10))}</td>
-                  <td style="font-family:var(--mono);font-weight:700;color:${(r.scores.quad ?? -99) >= -6.2 ? 'var(--amber-bright)' : 'var(--ink)'}">${r.scores.quad != null ? r.scores.quad.toFixed(4) : 'n/a'}</td>
+                  <td style="font-family:var(--mono);font-weight:700;color:${(r.scores.quad ?? -99) >= -6.2 ? 'var(--green-bright)' : 'var(--ink)'}">${r.scores.quad != null ? r.scores.quad.toFixed(4) : 'n/a'}</td>
                   <td style="font-family:var(--mono)">${r.scores.words ?? 0}</td>
                   <td style="font-family:var(--mono)">${r.scores.cribs ?? 0}</td>
                   <td style="font-family:var(--mono)">${r.scores.ioc != null ? r.scores.ioc.toFixed(3) : 'n/a'}</td>
@@ -682,14 +906,13 @@ function renderRunOutput() {
                       ${['lead', 'dead', 'untested'].map(v => `<option value="${v}" ${r.verdict === v ? 'selected' : ''}>${v.toUpperCase()}</option>`).join('')}
                     </select>
                   </td>
-                  <td style="font-family:var(--mono);font-size:11.5px;max-width:260px;overflow-wrap:anywhere">${esc(r.steps.map(s => s.step + '(' + Object.entries(s).filter(([k]) => k !== 'step').map(([k, v]) => k + '=' + v).join(',') + ')').join(' → '))}</td>
+                  <td style="font-family:var(--mono);font-size:11.5px;max-width:240px;overflow-wrap:anywhere">${esc(r.steps.map(s => s.step + '(' + Object.entries(s).filter(([k]) => k !== 'step').map(([k, v]) => k + '=' + v).join(',') + ')').join(' → '))}</td>
                   <td style="font-family:var(--mono);font-size:12px;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.text.replace(/\s+/g, ' '))}</td>
                 </tr>
               `).join('')}
             </tbody>
           </table>
         </div>
-
         <div id="result-inspector"></div>
       `}
     </div>
@@ -713,24 +936,17 @@ function renderRunOutput() {
       const ridx = Number(sel.dataset.ridx);
       const verdict = e.target.value;
       try {
-        const res = await api('/api/tried/' + encodeURIComponent(h), {
-          method: 'POST',
-          body: JSON.stringify({ verdict }),
-        });
+        const res = await api('/api/tried/' + encodeURIComponent(h), { method: 'POST', body: JSON.stringify({ verdict }) });
         results[ridx].verdict = res.entry.verdict;
         results[ridx].verdict_source = res.entry.verdict_source;
         sel.className = 'inline-verdict pill ' + res.entry.verdict;
         updateSidebarStats(res.stats);
         toast(`Tagged ${h.slice(0, 10)} as ${verdict.toUpperCase()}.`, 'ok');
-      } catch (err) {
-        toast('Could not update verdict: ' + err.message, 'error');
-      }
+      } catch (err) { toast('Could not update verdict: ' + err.message, 'error'); }
     };
   });
 
-  if (results.length) {
-    renderResultInspector(results[state.selectedResultIdx] || results[0], step_trace);
-  }
+  if (results.length) renderResultInspector(results[state.selectedResultIdx] || results[0], step_trace);
 }
 
 function renderResultInspector(r, stepTrace) {
@@ -761,9 +977,9 @@ function renderResultInspector(r, stepTrace) {
       <label class="field-label">Full Plaintext (complete raw output, word &amp; line breaks preserved)</label>
       <pre class="raw-out" id="insp-raw-text">${esc(r.text)}</pre>
 
-      ${r.word_list?.length ? `<p style="margin-top:10px;font-family:var(--mono);font-size:12px"><b style="color:var(--amber)">Dictionary words:</b> ${esc(r.word_list.join(' '))}</p>` : ''}
-      ${r.crib_list?.length ? `<p style="font-family:var(--mono);font-size:12px"><b style="color:var(--sage)">Cicada cribs:</b> ${esc(r.crib_list.join(', '))}</p>` : ''}
-      ${r.magic_list?.length ? `<p style="font-family:var(--mono);font-size:12px"><b style="color:var(--crimson-bright)">File signatures:</b> ${esc(JSON.stringify(r.magic_list))}</p>` : ''}
+      ${r.word_list?.length ? `<p style="margin-top:10px;font-family:var(--mono);font-size:12px"><b style="color:var(--green-bright)">Dictionary words:</b> ${esc(r.word_list.join(' '))}</p>` : ''}
+      ${r.crib_list?.length ? `<p style="font-family:var(--mono);font-size:12px"><b style="color:var(--green-bright)">Cicada cribs:</b> ${esc(r.crib_list.join(', '))}</p>` : ''}
+      ${r.magic_list?.length ? `<p style="font-family:var(--mono);font-size:12px"><b style="color:var(--ink)">File signatures:</b> ${esc(JSON.stringify(r.magic_list))}</p>` : ''}
 
       ${r.tokens ? `
         <div style="margin-top:14px">
@@ -774,7 +990,7 @@ function renderResultInspector(r, stepTrace) {
 
       ${stepTrace && stepTrace.length ? `
         <details style="margin-top:14px" open>
-          <summary style="cursor:pointer;font:600 12px var(--mono);color:var(--amber);text-transform:uppercase;letter-spacing:1px">Step-by-Step Chain Trace (${stepTrace.length} stages)</summary>
+          <summary style="cursor:pointer;font:600 12px var(--mono);color:var(--green-bright);text-transform:uppercase;letter-spacing:1px">Step-by-Step Chain Trace (${stepTrace.length} stages)</summary>
           <div style="margin-top:10px">
             ${stepTrace.map(st => `
               <div class="trace-item">
@@ -783,7 +999,7 @@ function renderResultInspector(r, stepTrace) {
                   ${st.params ? `<span style="color:var(--muted)">(${esc(Object.entries(st.params).map(([k, v]) => k + '=' + v).join(', '))})</span>` : ''}
                   <span class="pill">${esc(st.kind || '')} · ${st.length ?? ''}</span>
                 </div>
-                ${st.error ? `<pre style="color:var(--crimson-bright)">${esc(st.error)}</pre>` : `<pre>${esc(st.text || '')}</pre>`}
+                ${st.error ? `<pre style="color:var(--ink)">${esc(st.error)}</pre>` : `<pre>${esc(st.text || '')}</pre>`}
               </div>
             `).join('')}
           </div>
@@ -800,7 +1016,7 @@ function renderResultInspector(r, stepTrace) {
 
       <div class="row" style="margin-top:14px">
         <input type="text" id="insp-notes" value="${esc(r.notes || '')}" placeholder="Add research note for this recipe hash…" style="flex:1;min-width:220px">
-        <button class="sm amber-btn" id="insp-save-note">Save Note</button>
+        <button class="sm accent-btn" id="insp-save-note">Save Note</button>
       </div>
     </div>
   `;
@@ -810,15 +1026,10 @@ function renderResultInspector(r, stepTrace) {
   $('#insp-save-note').onclick = async () => {
     try {
       const notes = $('#insp-notes').value;
-      await api('/api/tried/' + encodeURIComponent(r.hash), {
-        method: 'POST',
-        body: JSON.stringify({ notes }),
-      });
+      await api('/api/tried/' + encodeURIComponent(r.hash), { method: 'POST', body: JSON.stringify({ notes }) });
       r.notes = notes;
       toast('Saved note to tried_log.json.', 'ok');
-    } catch (err) {
-      toast('Note save failed: ' + err.message, 'error');
-    }
+    } catch (err) { toast('Note save failed: ' + err.message, 'error'); }
   };
 }
 
@@ -855,12 +1066,7 @@ async function loadTriedEntries() {
 
 async function renderTriedTab() {
   $('#view').innerHTML = '<div class="panel"><p>Loading tried-methods log…</p></div>';
-  try {
-    await loadTriedEntries();
-  } catch (err) {
-    toast('Failed to load tried log: ' + err.message, 'error');
-    return;
-  }
+  try { await loadTriedEntries(); } catch (err) { toast('Failed to load tried log: ' + err.message, 'error'); return; }
   const t = state.tried;
   const st = t.stats;
 
@@ -881,7 +1087,7 @@ async function renderTriedTab() {
         <div class="row">
           <a href="/api/tried/export?format=json" download><button class="sm">Export JSON</button></a>
           <a href="/api/tried/export?format=csv" download><button class="sm">Export CSV</button></a>
-          <button class="sm amber-btn" id="btn-tried-refresh">↻ Refresh</button>
+          <button class="sm accent-btn" id="btn-tried-refresh">↻ Refresh</button>
         </div>
       </div>
 
@@ -900,20 +1106,11 @@ async function renderTriedTab() {
         </select>
       </div>
 
-      ${!t.entries.length ? '<p>No logged recipes match this filter yet. Run a chain in the Chain Workbench or via CLI.</p>' : `
+      ${!t.entries.length ? '<p>No logged recipes match this filter yet.</p>' : `
         <div class="table-wrap">
           <table>
             <thead>
-              <tr>
-                <th>Hash</th>
-                <th>Verdict</th>
-                <th>Score</th>
-                <th>Pages</th>
-                <th>Runs</th>
-                <th>Last Tried</th>
-                <th>Recipe &amp; Full Raw Plaintext</th>
-                <th>Actions</th>
-              </tr>
+              <tr><th>Hash</th><th>Verdict</th><th>Score</th><th>Pages</th><th>Runs</th><th>Last Tried</th><th>Recipe &amp; Full Raw Plaintext</th><th>Actions</th></tr>
             </thead>
             <tbody>
               ${t.entries.map(e => `
@@ -925,14 +1122,14 @@ async function renderTriedTab() {
                     </select>
                     <small style="margin-top:3px;font-size:9.5px">${esc(e.verdict_source || 'auto')}</small>
                   </td>
-                  <td style="font-family:var(--mono);font-weight:700;color:${(e.best_score ?? -99) >= -6.2 ? 'var(--amber-bright)' : 'var(--ink)'}">
+                  <td style="font-family:var(--mono);font-weight:700;color:${(e.best_score ?? -99) >= -6.2 ? 'var(--green-bright)' : 'var(--ink)'}">
                     ${e.best_score != null ? Number(e.best_score).toFixed(4) : 'n/a'}
                   </td>
                   <td style="font-family:var(--mono)">p${esc((e.recipe?.pages || []).join('+'))}</td>
                   <td style="font-family:var(--mono)">${e.runs ?? 1}</td>
                   <td style="font-family:var(--mono);font-size:11.5px;white-space:nowrap">${esc((e.last_tried || '').replace('T', ' ').slice(0, 19))}</td>
-                  <td style="min-width:300px;max-width:520px">
-                    <div style="font-family:var(--mono);font-size:11.5px;color:var(--amber);margin-bottom:4px;word-break:break-all">${esc(e.recipe_cli)}</div>
+                  <td style="min-width:280px;max-width:520px">
+                    <div style="font-family:var(--mono);font-size:11.5px;color:var(--green-muted);margin-bottom:4px;word-break:break-all">${esc(e.recipe_cli)}</div>
                     <pre class="raw-out" style="max-height:110px;padding:7px 9px;font-size:12px">${esc(e.top_plaintext || '')}</pre>
                     <div class="row" style="margin-top:6px">
                       <input class="tl-note" data-hash="${esc(e.hash)}" type="text" value="${esc(e.notes || '')}" placeholder="Notes…" style="flex:1;padding:4px 8px;font-size:12px">
@@ -941,7 +1138,7 @@ async function renderTriedTab() {
                   </td>
                   <td>
                     <div style="display:flex;flex-direction:column;gap:5px">
-                      <button class="sm amber-btn tl-load" data-hash="${esc(e.hash)}">Load in Workbench</button>
+                      <button class="sm accent-btn tl-load" data-hash="${esc(e.hash)}">Load in Builder</button>
                       <button class="sm tl-copy" data-cli="${esc(e.recipe_cli)}">Copy CLI</button>
                     </div>
                   </td>
@@ -965,10 +1162,7 @@ async function renderTriedTab() {
   $$('.tl-verdict').forEach(sel => {
     sel.onchange = async (e) => {
       try {
-        const res = await api('/api/tried/' + encodeURIComponent(sel.dataset.hash), {
-          method: 'POST',
-          body: JSON.stringify({ verdict: e.target.value }),
-        });
+        const res = await api('/api/tried/' + encodeURIComponent(sel.dataset.hash), { method: 'POST', body: JSON.stringify({ verdict: e.target.value }) });
         sel.className = 'tl-verdict pill ' + res.entry.verdict;
         updateSidebarStats(res.stats);
         toast(`Updated ${sel.dataset.hash.slice(0, 10)} → ${res.entry.verdict.toUpperCase()}.`, 'ok');
@@ -981,10 +1175,7 @@ async function renderTriedTab() {
       const h = btn.dataset.hash;
       const inp = $(`.tl-note[data-hash="${h}"]`);
       try {
-        await api('/api/tried/' + encodeURIComponent(h), {
-          method: 'POST',
-          body: JSON.stringify({ notes: inp.value }),
-        });
+        await api('/api/tried/' + encodeURIComponent(h), { method: 'POST', body: JSON.stringify({ notes: inp.value }) });
         toast('Note saved.', 'ok');
       } catch (err) { toast(err.message, 'error'); }
     };
@@ -997,19 +1188,14 @@ async function renderTriedTab() {
       const entry = t.entries.find(x => x.hash === btn.dataset.hash);
       if (!entry) return;
       const rec = entry.recipe || {};
-      state.chain.pages = (rec.pages || [65]).join(rec.concat ? '+' : ',');
-      state.chain.concat = Boolean(rec.concat);
-      state.chain.runes = rec.runes || '';
-      state.chain.lines = rec.lines || '';
-      state.chain.section = rec.section || '';
-      state.chain.letters = rec.letters || '';
-      state.chain.steps = (rec.steps || []).map(s => ({
-        step: s.step,
-        enabled: true,
-        params: Object.fromEntries(Object.entries(s.params || {}).map(([k, v]) => [k, v === null ? '' : String(v)])),
-      }));
+      applyPresetObject({
+        name: entry.hash.slice(0, 10),
+        pages: (rec.pages || [65]).join(rec.concat ? '+' : ','),
+        concat: Boolean(rec.concat),
+        runes: rec.runes || '', lines: rec.lines || '', section: rec.section || '', letters: rec.letters || '',
+        steps: (rec.steps || []).map(s => ({ step: s.step, params: s.params || {} })),
+      }, false);
       go('workbench');
-      toast(`Loaded recipe ${entry.hash.slice(0, 10)} into Chain Workbench.`, 'ok');
     };
   });
 }
@@ -1019,12 +1205,8 @@ async function renderTriedTab() {
 // =========================================================================
 async function renderPagesTab() {
   $('#view').innerHTML = '<div class="panel"><p>Loading Liber Primus page…</p></div>';
-  try {
-    state.pageDetail = await api('/api/pages/' + state.currentPage);
-  } catch (err) {
-    toast('Failed to load page: ' + err.message, 'error');
-    return;
-  }
+  try { state.pageDetail = await api('/api/pages/' + state.currentPage); }
+  catch (err) { toast('Failed to load page: ' + err.message, 'error'); return; }
   const d = state.pageDetail;
   const gpPrime = isPrime(d.gp_sum);
 
@@ -1032,16 +1214,16 @@ async function renderPagesTab() {
     <div class="panel">
       <div class="panel-head">
         <div class="row">
-          <button class="sm" id="pg-prev" ${d.page <= 1 ? 'disabled' : ''}>← Prev</button>
+          <button class="sm" id="pg-prev">← Prev</button>
           <select id="pg-pick">
             ${state.pages.map(p => `<option value="${p.page}" ${p.page === d.page ? 'selected' : ''}>Page ${p.page} (${p.runes} runes · ${p.status})</option>`).join('')}
           </select>
-          <button class="sm" id="pg-next" ${d.page >= state.pages.length ? 'disabled' : ''}>Next →</button>
-          <span class="pill ${d.solved ? 'solved' : 'crimson'}">${esc(d.status)}</span>
+          <button class="sm" id="pg-next">Next →</button>
+          <span class="pill ${d.solved ? 'solved' : 'accent'}">${esc(d.status)}</span>
           ${d.lp2_image != null ? `<span class="pill">LP2 image ${d.lp2_image}</span>` : ''}
         </div>
         <div class="row">
-          <button class="sm amber-btn" id="pg-send-wb">⚡ Open in Chain Workbench</button>
+          <button class="sm accent-btn" id="pg-send-wb">⚡ Open in Chain Builder</button>
           <button class="sm" id="pg-new-note">+ Note on Page ${d.page}</button>
         </div>
       </div>
@@ -1075,7 +1257,7 @@ async function renderPagesTab() {
   if (state.pageViewMode === 'sbs') {
     body.innerHTML = renderSideBySide(d.tokens);
   } else if (state.pageViewMode === 'raw') {
-    body.innerHTML = `<pre class="raw-out" style="font-size:21px">${esc(d.raw)}</pre>`;
+    body.innerHTML = `<pre class="raw-out runic-pre">${esc(d.raw)}</pre>`;
   } else if (state.pageViewMode === 'latin') {
     const txt = d.tokens.map(t => t.l + (t.br || '')).join('');
     body.innerHTML = `<pre class="raw-out">${esc(txt)}</pre>`;
@@ -1084,22 +1266,26 @@ async function renderPagesTab() {
     body.innerHTML = `<pre class="raw-out">${esc(txt)}</pre>`;
   } else if (state.pageViewMode === 'freq') {
     body.innerHTML = '<canvas id="freq-canvas" width="1100" height="220"></canvas>';
-    const canvas = $('#freq-canvas');
-    const g = canvas.getContext('2d');
-    const mx = Math.max(1, ...d.freq.map(x => x.count));
-    const bw = 1080 / 29;
-    d.freq.forEach((f, i) => {
-      const h = (f.count / mx) * 155;
-      g.fillStyle = '#e03c2c';
-      g.fillRect(10 + i * bw + 3, 175 - h, bw - 8, h);
-      g.fillStyle = '#f7be58';
-      g.font = '14px monospace';
-      g.textAlign = 'center';
-      g.fillText(f.r, 10 + i * bw + bw / 2, 196);
-      g.fillStyle = '#9a958c';
-      g.font = '10px monospace';
-      g.fillText(String(f.count), 10 + i * bw + bw / 2, 170 - h);
-    });
+    const drawFreq = () => {
+      const canvas = $('#freq-canvas'); if (!canvas) return;
+      const g = canvas.getContext('2d');
+      g.clearRect(0, 0, 1100, 220);
+      const mx = Math.max(1, ...d.freq.map(x => x.count));
+      const bw = 1080 / 29;
+      d.freq.forEach((f, i) => {
+        const h = (f.count / mx) * 150;
+        g.fillStyle = '#2ecc71';
+        g.fillRect(10 + i * bw + 4, 175 - h, bw - 8, h);
+        g.fillStyle = '#4ef095';
+        g.font = '16px "Noto Sans Runic", monospace';
+        g.textAlign = 'center';
+        g.fillText(f.r, 10 + i * bw + bw / 2, 198);
+        g.fillStyle = '#8b9991';
+        g.font = '10px monospace';
+        g.fillText(String(f.count), 10 + i * bw + bw / 2, 169 - h);
+      });
+    };
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(drawFreq); else drawFreq();
   }
 
   const pIdx = state.pages.findIndex(x => x.page === d.page);
@@ -1112,12 +1298,10 @@ async function renderPagesTab() {
   $('#pg-send-wb').onclick = () => { state.chain.pages = String(d.page); go('workbench'); };
   $('#pg-new-note').onclick = () => { go('notebook'); openNoteEditor({}, `Page ${d.page} — `); };
   $('#pg-scan').onchange = (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
+    const f = e.target.files[0]; if (!f) return;
     const img = new Image();
     img.src = URL.createObjectURL(f);
-    img.style.maxHeight = '420px';
-    img.style.borderRadius = '8px';
+    img.style.maxHeight = '420px'; img.style.borderRadius = '8px';
     img.onload = () => URL.revokeObjectURL(img.src);
     $('#pg-scan-box').replaceChildren(img);
   };
@@ -1127,16 +1311,11 @@ async function renderPagesTab() {
 // 04 · RESULTS & CLI RUNS
 // =========================================================================
 async function renderResultsTab() {
-  try {
-    const r = await api('/api/runs');
-    state.cliRuns = r.runs || [];
-  } catch (_) {}
+  try { const r = await api('/api/runs'); state.cliRuns = r.runs || []; } catch (_) {}
 
   $('#view').innerHTML = `
     <div class="panel">
-      <div class="panel-head">
-        <h2>Saved CLI Runs &amp; Imported Reports</h2>
-      </div>
+      <div class="panel-head"><h2>Saved CLI Runs &amp; Imported Reports</h2></div>
       <div class="grid-2">
         <div>
           <label class="field-label">Load a CLI run from lpknife/lpk_runs/</label>
@@ -1145,7 +1324,7 @@ async function renderResultsTab() {
               <option value="">Select a saved CLI run (${state.cliRuns.length} found)…</option>
               ${state.cliRuns.map(x => `<option value="${esc(x.name)}">${esc(x.name)} (pages=${esc(x.pages)})</option>`).join('')}
             </select>
-            <button class="sm amber-btn" id="btn-load-cli-run">Load</button>
+            <button class="sm accent-btn" id="btn-load-cli-run">Load</button>
           </div>
         </div>
         <div>
@@ -1164,25 +1343,21 @@ async function renderResultsTab() {
         </div>
       ` : ''}
     </div>
-
     <div id="rep-output"></div>
   `;
 
   $('#btn-load-cli-run').onclick = async () => {
-    const name = $('#cli-run-sel').value;
-    if (!name) return;
+    const name = $('#cli-run-sel').value; if (!name) return;
     try {
       const data = await api('/api/runs/' + encodeURIComponent(name));
       if (!data.rows.length) return toast('No rows in that run.', 'error');
       await saveLocal({ ...state.local, reports: [{ name: 'CLI: ' + data.name, rows: data.rows }, ...state.local.reports] });
-      state.activeReportIdx = 0;
-      renderResultsTab();
+      state.activeReportIdx = 0; renderResultsTab();
     } catch (err) { toast(err.message, 'error'); }
   };
 
   $('#rep-file').onchange = async (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
+    const f = e.target.files[0]; if (!f) return;
     if (f.size > 5_000_000) return toast('File exceeds 5 MB limit.', 'error');
     try {
       const t = (await f.text()).trim();
@@ -1196,12 +1371,9 @@ async function renderResultsTab() {
       } else {
         rows = JSON.parse(t);
       }
-      if (!Array.isArray(rows) || !rows.length || typeof rows[0] !== 'object') {
-        return toast('Expected a non-empty list of row objects.', 'error');
-      }
+      if (!Array.isArray(rows) || !rows.length || typeof rows[0] !== 'object') return toast('Expected a non-empty list of row objects.', 'error');
       await saveLocal({ ...state.local, reports: [{ name: f.name, rows }, ...state.local.reports] });
-      state.activeReportIdx = 0;
-      renderResultsTab();
+      state.activeReportIdx = 0; renderResultsTab();
     } catch (err) { toast('Parse error: ' + err.message, 'error'); }
   };
 
@@ -1244,7 +1416,7 @@ function renderReportTable() {
       g.clearRect(0, 0, 1000, 190);
       const vals = slice.slice(0, 100).map(r => Number(r[k]) || 0);
       const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), unit = 165 / (hi - lo || 1);
-      g.fillStyle = '#e03c2c';
+      g.fillStyle = '#2ecc71';
       vals.forEach((x, i) => g.fillRect(i * 1000 / Math.max(1, vals.length), 12 + hi * unit, 850 / Math.max(1, vals.length), -x * unit));
     }
 
@@ -1253,9 +1425,7 @@ function renderReportTable() {
       '<tbody>' + slice.map(r => '<tr>' + keys.map(h => `<td style="font-family:var(--mono);font-size:12px">${esc(typeof r[h] === 'object' ? JSON.stringify(r[h]) : r[h])}</td>`).join('') + '</tr>').join('') + '</tbody>';
 
     $$('.rep-sort').forEach(b => b.onclick = () => {
-      dir = sortCol === b.dataset.col ? -dir : 1;
-      sortCol = b.dataset.col;
-      draw();
+      dir = sortCol === b.dataset.col ? -dir : 1; sortCol = b.dataset.col; draw();
     });
   };
   $('#rep-filter').oninput = draw;
@@ -1281,11 +1451,8 @@ function renderNotebookTab() {
       </div>
       <div id="nb-list">
         ${state.local.notes.length ? state.local.notes.map((n, i) => `
-          <div class="step-card" style="cursor:pointer" data-nidx="${i}">
-            <div class="row-between">
-              <strong>${esc(n.title)}</strong>
-              <small style="margin:0">${esc(n.date)}</small>
-            </div>
+          <div class="step-card" style="cursor:pointer;margin-bottom:8px" data-nidx="${i}">
+            <div class="row-between"><strong>${esc(n.title)}</strong><small style="margin:0">${esc(n.date)}</small></div>
             <p style="margin:6px 0 0;font-size:13px">${esc((n.body || '').slice(0, 180))}</p>
           </div>
         `).join('') : '<p>No notes yet. Click "+ New Note" or add a note from any page in Page Explorer.</p>'}
@@ -1299,13 +1466,10 @@ function renderNotebookTab() {
     try {
       const obj = JSON.parse(await f.text());
       await saveLocal({ notes: obj.notes || [], reports: obj.reports || [] });
-      toast('Notebook restored.', 'ok');
-      renderNotebookTab();
+      toast('Notebook restored.', 'ok'); renderNotebookTab();
     } catch (err) { toast('Invalid backup JSON: ' + err.message, 'error'); }
   };
-  $$('#nb-list .step-card').forEach(c => {
-    c.onclick = () => openNoteEditor(state.local.notes[Number(c.dataset.nidx)]);
-  });
+  $$('#nb-list .step-card').forEach(c => { c.onclick = () => openNoteEditor(state.local.notes[Number(c.dataset.nidx)]); });
 }
 
 function openNoteEditor(note = {}, defaultTitle = '') {
@@ -1326,18 +1490,12 @@ function openNoteEditor(note = {}, defaultTitle = '') {
     </div>
   `;
   $('#nf-cancel').onclick = () => renderNotebookTab();
-  if ($('#nf-del')) {
-    $('#nf-del').onclick = async () => {
-      await saveLocal({ ...state.local, notes: state.local.notes.filter(x => x !== note) });
-      renderNotebookTab();
-    };
-  }
+  if ($('#nf-del')) $('#nf-del').onclick = async () => { await saveLocal({ ...state.local, notes: state.local.notes.filter(x => x !== note) }); renderNotebookTab(); };
   $('#note-form').onsubmit = async (e) => {
     e.preventDefault();
     const updated = { title: $('#nf-title').value, body: $('#nf-body').value, date: new Date().toLocaleString() };
     await saveLocal({ ...state.local, notes: [updated, ...state.local.notes.filter(x => x !== note)] });
-    toast('Note saved.', 'ok');
-    renderNotebookTab();
+    toast('Note saved.', 'ok'); renderNotebookTab();
   };
 }
 
@@ -1351,7 +1509,7 @@ function renderDocsTab() {
     <div class="panel">
       <div class="panel-head">
         <h2>Gematria Primus Calculator &amp; Reference</h2>
-        <span class="pill lead">29 Runes · Primes 2 → 109</span>
+        <span class="pill lead">29 Runes · Primes 2 → 109 · Noto Sans Runic</span>
       </div>
       <div class="row" style="margin-bottom:12px">
         <input id="gp-input" type="text" placeholder="Type Latin text (e.g. DIVINITY, CICADA, PRIMES) or runes…" style="flex:1;min-width:260px">
@@ -1365,11 +1523,11 @@ function renderDocsTab() {
               const a = gp[row], b = gp[row + 15];
               return `<tr>
                 <td style="font-family:var(--mono)">${a ? a.i : ''}</td>
-                <td style="font-family:var(--mono);font-size:18px;color:var(--amber-bright)">${a ? a.r : ''}</td>
+                <td class="runic" style="font-size:21px;color:var(--green-bright)">${a ? a.r : ''}</td>
                 <td style="font-family:var(--mono);font-weight:700">${a ? a.l : ''}</td>
                 <td style="font-family:var(--mono)">${a ? a.p : ''}</td>
                 <td style="font-family:var(--mono)">${b ? b.i : ''}</td>
-                <td style="font-family:var(--mono);font-size:18px;color:var(--amber-bright)">${b ? b.r : ''}</td>
+                <td class="runic" style="font-size:21px;color:var(--green-bright)">${b ? b.r : ''}</td>
                 <td style="font-family:var(--mono);font-weight:700">${b ? b.l : ''}</td>
                 <td style="font-family:var(--mono)">${b ? b.p : ''}</td>
               </tr>`;
@@ -1380,12 +1538,12 @@ function renderDocsTab() {
     </div>
 
     <div class="panel">
-      <div class="panel-head"><h2>Loaded Plugins (${plugins.length}) &amp; Registered Steps (${state.meta?.steps.length || 0})</h2></div>
+      <div class="panel-head"><h2>Loaded Plugins (${plugins.length}) &amp; Registered Modules (${state.meta?.steps.length || 0})</h2></div>
       <div class="row" style="margin-bottom:12px">
         ${plugins.map(p => `<span class="pill lead">${esc(p.file)}</span>`).join('') || '<p>No plugin files.</p>'}
       </div>
       <details>
-        <summary style="cursor:pointer;font:600 12px var(--mono);color:var(--amber)">View all registered steps</summary>
+        <summary style="cursor:pointer;font:600 12px var(--mono);color:var(--green-bright)">View all registered modules</summary>
         <pre class="raw-out" style="margin-top:10px">${esc((state.meta?.steps || []).map(s => s.name.padEnd(18) + ' [' + s.group + ']  ' + s.doc).join('\n'))}</pre>
       </details>
     </div>
@@ -1426,7 +1584,7 @@ function renderDocsTab() {
         <span class="pill ${pr ? 'lead' : ''}">GP Sum: ${sum}${pr ? ' (PRIME)' : ''}</span>
         <span class="pill">mod 29: ${sum % 29}</span>
       </div>
-      <div style="font-family:var(--mono);font-size:18px;color:var(--amber-bright);letter-spacing:2px">${esc(matched.map(x => x.r).join(''))}</div>
+      <div class="runic" style="font-size:22px;color:var(--green-bright);letter-spacing:3px">${esc(matched.map(x => x.r).join(''))}</div>
       <div style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:4px">${matched.map(x => x.l + '(' + x.p + ')').join(' + ')} = ${sum}</div>
     `;
   };
@@ -1449,6 +1607,7 @@ async function boot() {
       fetch('/resources').then(r => r.json()).catch(() => ({})),
     ]);
     state.meta = meta;
+    state.presets = meta.presets || state.presets;
     state.pages = pagesRes.pages || [];
     state.resources = resources;
     updateSidebarStats(triedRes.stats);

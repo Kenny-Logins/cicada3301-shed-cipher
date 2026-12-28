@@ -2,18 +2,20 @@
 
 Zero external dependencies beyond Python 3.10+ stdlib and LPKnife's own requirements.
 Run from the repository root:
-    python workbench/server.py
-or via the CLI:
     python lpknife/lpknife.py ui
+or:
+    python workbench/server.py
 """
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
-import itertools
+import datetime
 import json
 import os
 import sys
+import threading
 import time
+import uuid
 
 BASE = Path(__file__).resolve().parent
 REPO = BASE.parent
@@ -29,41 +31,255 @@ from lpk.tried import CALIBRATION, VERDICTS, TriedLog, canonical_recipe, recipe_
 load_all()
 
 MAX_UI_COMBOS = 5000
+_PRESET_LOCK = threading.Lock()
 
-BUILTIN_PRESETS = {
-    'p65_mask757_lead': {
-        'name': 'p65_mask757_lead',
-        'description': 'Page 65 Lead A: 12-bit scale-757 mask (phase 10, keep 0) -> prime_minus_1 add -> group by word (quad -5.1246)',
+# Verified against LPKnife selftest & live runs
+KNOWN_SOLVES = [
+    {
+        'id': 'known_p1_warning',
+        'name': 'Page 1 — A Warning (Atbash)',
+        'category': 'known_solves',
+        'description': 'Verified solve: reversed Gematria Primus (quad -4.8782)',
+        'pages': '1',
+        'concat': False,
+        'steps': [{'step': 'atbash'}],
+    },
+    {
+        'id': 'known_p2_3_welcome',
+        'name': 'Pages 2-3 — Welcome (Vigenere DIVINITY)',
+        'category': 'known_solves',
+        'description': 'Verified solve: Vigenere sub key=DIVINITY with F-skip beam (quad -4.5324)',
+        'pages': '2,3',
+        'concat': True,
+        'steps': [{'step': 'vigenere', 'key': 'DIVINITY', 'op': 'sub', 'fskip': 'beam'}],
+    },
+    {
+        'id': 'known_p4_wisdom',
+        'name': 'Page 4 — Some Wisdom (Plain Runes)',
+        'category': 'known_solves',
+        'description': 'Verified solve: direct Gematria Primus reading (quad -5.1778)',
+        'pages': '4',
+        'concat': False,
+        'steps': [],
+    },
+    {
+        'id': 'known_p5_8_koan',
+        'name': 'Pages 5-8 — A Koan (Atbash + Shift 3)',
+        'category': 'known_solves',
+        'description': 'Verified solve: reversed Gematria Primus then shift b=3 (quad -4.3513)',
+        'pages': '5-8',
+        'concat': True,
+        'steps': [{'step': 'atbash'}, {'step': 'shift', 'b': 3}],
+    },
+    {
+        'id': 'known_p13_14_koan2',
+        'name': 'Pages 13-14 — Koan II (FIRFUMFERENFE)',
+        'category': 'known_solves',
+        'description': 'Verified solve: Vigenere sub key=FIRFUMFERENFE with F-skip beam (quad -4.6054)',
+        'pages': '13,14',
+        'concat': True,
+        'steps': [{'step': 'vigenere', 'key': 'FIRFUMFERENFE', 'op': 'sub', 'fskip': 'beam'}],
+    },
+    {
+        'id': 'known_p72_an_end',
+        'name': 'Page 72 / LP2 p56 — An End (Totient Prime Stream)',
+        'category': 'known_solves',
+        'description': 'Verified calibration solve: prime_minus_1 sub with F-skip beam (quad -4.8570)',
+        'pages': '72',
+        'concat': False,
+        'steps': [{'step': 'stream', 'source': 'prime_minus_1', 'op': 'sub', 'fskip': 'beam'}],
+    },
+    {
+        'id': 'known_p73_parable',
+        'name': 'Page 73 — Parable (Plain Runes)',
+        'category': 'known_solves',
+        'description': 'Verified solve: direct Gematria Primus reading (quad -4.8324)',
+        'pages': '73',
+        'concat': False,
+        'steps': [],
+    },
+]
+
+THEORETICAL_PRESETS = [
+    {
+        'id': 'p65_mask757_lead',
+        'name': 'Page 65 — Scale 757 Mask Lead A',
+        'category': 'theoretical',
+        'description': '12-bit scale-757 mask (phase=10, keep=0) -> prime_minus_1 add -> group by word (quad -5.1246)',
         'pages': '65',
+        'concat': False,
         'steps': [
             {'step': 'mask', 'mask': 757, 'phase': 10, 'keep': 0},
             {'step': 'stream', 'source': 'prime_minus_1', 'op': 'add'},
             {'step': 'group', 'by': 'word'},
         ],
     },
-    'p65_mask_sweep_96': {
-        'name': 'p65_mask_sweep_96',
-        'description': 'Page 65 96-combo sweep: masks 757,721,2228,3301 x phase 0..11 x keep 0,1 -> prime_minus_1 add -> group by word',
+    {
+        'id': 'p65_mask_sweep_96',
+        'name': 'Page 65 — 96-Combo Mask Sweep (757/721/2228/3301)',
+        'category': 'theoretical',
+        'description': 'Sweep masks 757,721,2228,3301 x phase 0..11 x keep 0,1 -> prime_minus_1 add -> group by word',
         'pages': '65',
+        'concat': False,
         'steps': [
             {'step': 'mask', 'mask': '757,721,2228,3301', 'phase': '0..11', 'keep': '0,1'},
             {'step': 'stream', 'source': 'prime_minus_1', 'op': 'add'},
             {'step': 'group', 'by': 'word'},
         ],
     },
-    'p72_solved_calibration': {
-        'name': 'p72_solved_calibration',
-        'description': 'Solved Page 72 (An End) calibration: prime_minus_1 sub with F-skip beam',
-        'pages': '72',
+    {
+        'id': 'p65_mask757_word_totient',
+        'name': 'Page 65 — Word-Unit Scale 757 Mask + Totient',
+        'category': 'theoretical',
+        'description': 'Filter whole words with 12-bit scale-757 mask -> prime_minus_1 sub -> group by word',
+        'pages': '65',
+        'concat': False,
         'steps': [
-            {'step': 'stream', 'source': 'prime_minus_1', 'op': 'sub', 'fskip': 'beam'},
+            {'step': 'mask', 'mask': 757, 'unit': 'word', 'keep': 1},
+            {'step': 'stream', 'source': 'prime_minus_1', 'op': 'sub'},
+            {'step': 'group', 'by': 'word'},
         ],
     },
-}
+]
+
+BUILTIN_BY_ID = {p['id']: p for p in KNOWN_SOLVES + THEORETICAL_PRESETS}
+# Backwards-compatible alias
+BUILTIN_BY_ID['p72_solved_calibration'] = BUILTIN_BY_ID['known_p72_an_end']
+
+
+def _now_iso():
+    return datetime.datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+class UserPresetStore:
+    """Thread-safe JSON-backed store for user-saved chain presets (separate from tried_log.json)."""
+
+    def __init__(self, path=None):
+        self.path = os.path.abspath(
+            path or os.environ.get('LPKNIFE_USER_PRESETS') or os.path.join(str(LPK_ROOT), 'user_presets.json')
+        )
+
+    def _load_unlocked(self):
+        if not os.path.isfile(self.path):
+            return {'version': 1, 'presets': []}
+        try:
+            with open(self.path, 'r', encoding='utf-8') as f:
+                raw = json.load(f)
+            if isinstance(raw, dict) and isinstance(raw.get('presets'), list):
+                return raw
+        except (OSError, json.JSONDecodeError):
+            pass
+        return {'version': 1, 'presets': []}
+
+    def _save_unlocked(self, data):
+        os.makedirs(os.path.dirname(self.path) or '.', exist_ok=True)
+        tmp = self.path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.write('\n')
+        os.replace(tmp, self.path)
+
+    def list(self):
+        with _PRESET_LOCK:
+            return list(self._load_unlocked()['presets'])
+
+    def create(self, payload):
+        name = str(payload.get('name') or '').strip()
+        if not name:
+            raise ValueError('Preset name is required')
+        now = _now_iso()
+        preset = {
+            'id': 'usr_' + uuid.uuid4().hex[:10],
+            'name': name,
+            'category': 'user',
+            'description': str(payload.get('description') or '').strip(),
+            'pages': str(payload.get('pages') or '65').strip(),
+            'concat': bool(payload.get('concat', False)),
+            'runes': str(payload.get('runes') or ''),
+            'lines': str(payload.get('lines') or ''),
+            'section': str(payload.get('section') or ''),
+            'letters': str(payload.get('letters') or ''),
+            'steps': payload.get('steps') or [],
+            'created_at': now,
+            'updated_at': now,
+        }
+        with _PRESET_LOCK:
+            data = self._load_unlocked()
+            data['presets'].insert(0, preset)
+            self._save_unlocked(data)
+            return preset, list(data['presets'])
+
+    def update(self, pid, payload):
+        with _PRESET_LOCK:
+            data = self._load_unlocked()
+            target = next((p for p in data['presets'] if p.get('id') == pid), None)
+            if not target:
+                raise KeyError(f'User preset {pid!r} not found')
+            for k in ('name', 'description', 'pages', 'runes', 'lines', 'section', 'letters'):
+                if k in payload and payload[k] is not None:
+                    val = str(payload[k]).strip()
+                    if k == 'name' and not val:
+                        raise ValueError('Preset name cannot be empty')
+                    target[k] = val
+            if 'concat' in payload:
+                target['concat'] = bool(payload['concat'])
+            if 'steps' in payload and isinstance(payload['steps'], list):
+                target['steps'] = payload['steps']
+            target['updated_at'] = _now_iso()
+            self._save_unlocked(data)
+            return dict(target), list(data['presets'])
+
+    def delete(self, pid):
+        with _PRESET_LOCK:
+            data = self._load_unlocked()
+            before = len(data['presets'])
+            data['presets'] = [p for p in data['presets'] if p.get('id') != pid]
+            if len(data['presets']) == before:
+                raise KeyError(f'User preset {pid!r} not found')
+            self._save_unlocked(data)
+            return list(data['presets'])
+
+    def export_json(self):
+        with _PRESET_LOCK:
+            return json.dumps(self._load_unlocked(), indent=2, ensure_ascii=False)
+
+    def import_presets(self, raw):
+        items = raw.get('presets') if isinstance(raw, dict) else raw
+        if not isinstance(items, list):
+            raise ValueError('Expected a JSON list of presets or {"presets": [...]}')
+        now = _now_iso()
+        added = 0
+        with _PRESET_LOCK:
+            data = self._load_unlocked()
+            existing_ids = {p.get('id') for p in data['presets']}
+            for item in items:
+                if not isinstance(item, dict) or not item.get('name'):
+                    continue
+                pid = str(item.get('id') or ('usr_' + uuid.uuid4().hex[:10]))
+                if pid in existing_ids:
+                    pid = 'usr_' + uuid.uuid4().hex[:10]
+                existing_ids.add(pid)
+                data['presets'].append({
+                    'id': pid,
+                    'name': str(item['name']).strip(),
+                    'category': 'user',
+                    'description': str(item.get('description') or ''),
+                    'pages': str(item.get('pages') or '65'),
+                    'concat': bool(item.get('concat', False)),
+                    'runes': str(item.get('runes') or ''),
+                    'lines': str(item.get('lines') or ''),
+                    'section': str(item.get('section') or ''),
+                    'letters': str(item.get('letters') or ''),
+                    'steps': item.get('steps') or [],
+                    'created_at': item.get('created_at') or now,
+                    'updated_at': now,
+                })
+                added += 1
+            self._save_unlocked(data)
+            return added, list(data['presets'])
 
 
 def _stream_tokens(stream):
-    """If stream is a mod-29 rune stream, return side-by-side rune/Latin/prime tokens with preserved breaks."""
     if stream.kind != 'num' or stream.mod != 29 or not stream.data:
         return None
     seps = stream.seps if (stream.seps and len(stream.seps) == len(stream.data)) else [''] * len(stream.data)
@@ -148,15 +364,63 @@ def _page_detail(n):
     }
 
 
+def _repo_presets():
+    out = []
+    pdir = LPK_ROOT / 'presets'
+    if pdir.is_dir():
+        for f in sorted(pdir.glob('*.json')):
+            try:
+                p = json.loads(f.read_text(encoding='utf-8'))
+                out.append({
+                    'id': f.stem,
+                    'name': f.stem.replace('_', ' '),
+                    'category': 'theoretical',
+                    'description': p.get('description', ''),
+                    'pages': str(p.get('pages', '')),
+                    'concat': bool(p.get('concat', False)),
+                    'steps': p.get('steps') or (p.get('pipelines', [{}])[0].get('steps') if p.get('pipelines') else []),
+                    'from_repo': True,
+                })
+            except Exception:
+                pass
+    return out
+
+
+def _categorized_presets():
+    tlog = TriedLog()
+    leads = []
+    for e in tlog.list_entries(verdict='lead', sort='best_score', limit=25):
+        rec = e.get('recipe') or {}
+        pages = rec.get('pages') or []
+        leads.append({
+            'id': 'lead_' + e['hash'],
+            'hash': e['hash'],
+            'name': f"p{'+'.join(map(str, pages))} · quad {e['best_score']:.4f}" if isinstance(e.get('best_score'), (int, float)) else f"p{'+'.join(map(str, pages))}",
+            'category': 'leads',
+            'description': (e.get('top_plaintext') or '')[:90],
+            'pages': ('+' if rec.get('concat') else ',').join(map(str, pages)),
+            'concat': bool(rec.get('concat', False)),
+            'runes': rec.get('runes') or '',
+            'lines': rec.get('lines') or '',
+            'section': rec.get('section') or '',
+            'letters': rec.get('letters') or '',
+            'steps': [{'step': s['step'], **(s.get('params') or {})} for s in (rec.get('steps') or [])],
+            'score': e.get('best_score'),
+        })
+    return {
+        'known_solves': KNOWN_SOLVES,
+        'theoretical': THEORETICAL_PRESETS + _repo_presets(),
+        'leads': leads,
+        'user': UserPresetStore().list(),
+    }
+
+
 def _meta():
     load_all()
     steps_out = []
     groups = {}
     for name, sd in STEPS.items():
-        params = [
-            {'name': k, 'default': d, 'help': h}
-            for k, (d, h) in sd.params.items()
-        ]
+        params = [{'name': k, 'default': d, 'help': h} for k, (d, h) in sd.params.items()]
         item = {
             'name': name,
             'group': sd.group,
@@ -168,23 +432,6 @@ def _meta():
         steps_out.append(item)
         groups.setdefault(sd.group, []).append(name)
 
-    presets = []
-    for k, bp in BUILTIN_PRESETS.items():
-        presets.append({'name': k, 'description': bp['description'], 'pages': bp['pages'], 'builtin': True})
-    pdir = LPK_ROOT / 'presets'
-    if pdir.is_dir():
-        for f in sorted(pdir.glob('*.json')):
-            try:
-                p = json.loads(f.read_text(encoding='utf-8'))
-                presets.append({
-                    'name': f.stem,
-                    'description': p.get('description', ''),
-                    'pages': p.get('pages', ''),
-                    'builtin': False,
-                })
-            except Exception:
-                pass
-
     plugins = []
     pldir = LPK_ROOT / 'plugins'
     if pldir.is_dir():
@@ -195,19 +442,23 @@ def _meta():
     return {
         'steps': steps_out,
         'groups': groups,
-        'presets': presets,
+        'presets': _categorized_presets(),
         'plugins': plugins,
         'metrics': list(METRICS),
         'verdicts': list(VERDICTS),
         'calibration': CALIBRATION,
         'gp': [{'i': i, 'r': r, 'l': l, 'p': p} for i, (r, l, p) in enumerate(lpk_data.GP)],
         'tried_log_path': TriedLog().path,
+        'user_presets_path': UserPresetStore().path,
     }
 
 
 def _load_preset(name):
-    if name in BUILTIN_PRESETS:
-        return BUILTIN_PRESETS[name]
+    if name in BUILTIN_BY_ID:
+        return BUILTIN_BY_ID[name]
+    for up in UserPresetStore().list():
+        if up.get('id') == name:
+            return up
     pdir = (LPK_ROOT / 'presets').resolve()
     cand = (pdir / f'{name}.json').resolve()
     if cand.is_file() and cand.is_relative_to(pdir):
@@ -233,7 +484,6 @@ def _run_chain(payload):
     log_tried = bool(payload.get('log_tried', True))
     raw_steps = payload.get('steps') or []
 
-    # Normalize step list for compile_steps
     step_specs = []
     for st in raw_steps:
         if isinstance(st, str):
@@ -339,13 +589,11 @@ def _run_chain(payload):
                     'metric': rank,
                 })
 
-    # Sort results by rank metric descending (None -> -inf)
     results.sort(
         key=lambda r: float('-inf') if r['scores'].get(rank) is None else float(r['scores'][rank]),
         reverse=True,
     )
 
-    # Record to persistent tried log
     logged_map = {}
     if log_tried and results:
         to_log = tried_batch if len(results) <= 500 else [
@@ -355,7 +603,6 @@ def _run_chain(payload):
         for entry in tlog.record_many(to_log):
             logged_map[entry['hash']] = entry
 
-    # Attach verdict & notes from tried log
     for r in results:
         entry = logged_map.get(r['hash']) or tlog.get(r['hash'])
         if entry:
@@ -369,9 +616,9 @@ def _run_chain(payload):
             r['runs'] = 1
             r['notes'] = ''
 
-    # Step-by-step trace for single-combo, single-unit runs
+    # Step-by-step live trace for single-combo, single-unit runs
     step_trace = None
-    if len(units) == 1 and n_combos == 1 and len(results) == 1 and comp:
+    if len(units) == 1 and n_combos == 1 and len(results) == 1:
         u = units[0]
         cur = Stream('num', u['vals'], mod=29, seps=u['seps'], tag='rune', page=u['pages'][0])
         step_trace = [{
@@ -385,10 +632,7 @@ def _run_chain(payload):
             params = {k: v[0] for k, v in grid.items()}
             try:
                 nxt = sd.fn(cur, **params)
-                if sd.fan:
-                    cur = nxt[0][1] if nxt else cur
-                else:
-                    cur = nxt
+                cur = (nxt[0][1] if nxt else cur) if sd.fan else nxt
                 step_trace.append({
                     'index': idx,
                     'step': sd.name,
@@ -441,11 +685,7 @@ def _list_cli_runs():
                     cfg = json.loads((d / 'config.json').read_text(encoding='utf-8'))
                 except Exception:
                     pass
-            out.append({
-                'name': d.name,
-                'pages': cfg.get('pages', ''),
-                'rank': cfg.get('rank', 'quad'),
-            })
+            out.append({'name': d.name, 'pages': cfg.get('pages', ''), 'rank': cfg.get('rank', 'quad')})
     return out[:60]
 
 
@@ -458,7 +698,7 @@ def _load_cli_run(name):
     rows = []
     for metric, items in top_data.items():
         for it in items:
-            row = {
+            rows.append({
                 'metric_bucket': metric,
                 'page': it.get('unit'),
                 'quad': it.get('quad'),
@@ -468,12 +708,17 @@ def _load_cli_run(name):
                 'ioc': it.get('ioc'),
                 'steps': ' | '.join(s.get('step', '') for s in (it.get('steps') or [])),
                 'text': it.get('text', ''),
-            }
-            rows.append(row)
+            })
     return {'name': name, 'rows': rows}
 
 
 class Handler(SimpleHTTPRequestHandler):
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        '.ttf': 'font/ttf',
+        '.woff2': 'font/woff2',
+    }
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(BASE / 'static'), **kwargs)
 
@@ -484,7 +729,7 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header(
             'Content-Security-Policy',
-            "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; font-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
             "frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
         )
         self.send_header('X-Content-Type-Options', 'nosniff')
@@ -533,6 +778,20 @@ class Handler(SimpleHTTPRequestHandler):
 
             if path == '/api/meta':
                 return self._send_json(_meta())
+
+            if path == '/api/presets':
+                return self._send_json(_categorized_presets())
+
+            if path == '/api/user-presets':
+                store = UserPresetStore()
+                return self._send_json({'path': store.path, 'presets': store.list()})
+
+            if path == '/api/user-presets/export':
+                return self._send_text(
+                    UserPresetStore().export_json(),
+                    'application/json; charset=utf-8',
+                    filename='lpknife_user_presets.json',
+                )
 
             if path == '/api/pages':
                 return self._send_json({'pages': _pages_summary()})
@@ -596,20 +855,51 @@ class Handler(SimpleHTTPRequestHandler):
         path = parsed.path
         try:
             if path == '/api/run':
-                payload = self._read_json_body()
-                return self._send_json(_run_chain(payload))
+                return self._send_json(_run_chain(self._read_json_body()))
+
+            if path == '/api/user-presets':
+                preset, all_p = UserPresetStore().create(self._read_json_body())
+                return self._send_json({'preset': preset, 'presets': all_p}, 201)
+
+            if path == '/api/user-presets/import':
+                added, all_p = UserPresetStore().import_presets(self._read_json_body())
+                return self._send_json({'added': added, 'presets': all_p})
 
             if path.startswith('/api/tried/'):
                 h = unquote(path[len('/api/tried/'):].strip('/'))
                 payload = self._read_json_body()
                 tlog = TriedLog()
-                updated = tlog.set_verdict(
-                    h,
-                    verdict=payload.get('verdict'),
-                    notes=payload.get('notes'),
-                )
+                updated = tlog.set_verdict(h, verdict=payload.get('verdict'), notes=payload.get('notes'))
                 return self._send_json({'entry': updated, 'stats': tlog.stats()})
 
+            return self._send_json({'error': f'Unknown endpoint: {path}'}, 404)
+        except KeyError as exc:
+            return self._send_json({'error': str(exc)}, 404)
+        except Exception as exc:
+            return self._send_json({'error': str(exc)}, 400)
+
+    def do_PATCH(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        try:
+            if path.startswith('/api/user-presets/'):
+                pid = unquote(path[len('/api/user-presets/'):].strip('/'))
+                updated, all_p = UserPresetStore().update(pid, self._read_json_body())
+                return self._send_json({'preset': updated, 'presets': all_p})
+            return self._send_json({'error': f'Unknown endpoint: {path}'}, 404)
+        except KeyError as exc:
+            return self._send_json({'error': str(exc)}, 404)
+        except Exception as exc:
+            return self._send_json({'error': str(exc)}, 400)
+
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        try:
+            if path.startswith('/api/user-presets/'):
+                pid = unquote(path[len('/api/user-presets/'):].strip('/'))
+                all_p = UserPresetStore().delete(pid)
+                return self._send_json({'presets': all_p})
             return self._send_json({'error': f'Unknown endpoint: {path}'}, 404)
         except KeyError as exc:
             return self._send_json({'error': str(exc)}, 404)

@@ -47,6 +47,7 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `data/` | `master.txt` (Liber Primus rune transcription), word list, `ngrams.npz`, `interconnectedness_notes.csv` (Jon's 942-note transcription) |
 | `lpknife/lpknife.py` | lpknife command line: `run`, `list`, `log`, `ui`, `wizard`, `selftest`, `replay` |
 | `lpknife/tried_log.json` | Persistent tried-methods log shared by CLI (`--skip-tried`, `log`) and Workbench UI |
+| `lpknife/user_presets.json` | Server-side user-saved chain presets for the Workbench UI (separate from `tried_log.json`) |
 | `workbench/` | Local LPKnife Workbench web UI (`server.py`, `static/{index.html,style.css,app.js,logo.png}`) |
 | `lpknife/lpk/` | lpknife library (steps, engine, scoring, sweeps, wizard, selftest) |
 | `lpknife/presets/` | JSON presets |

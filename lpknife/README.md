@@ -301,7 +301,8 @@ python lpknife/lpknife.py ui
 (Or `python workbench/server.py`.) Open **http://127.0.0.1:3301**.
 
 What it provides:
-- **Visual Chain Builder & Sweep Runner** for every registered LPKnife step (`mask`, `group`, `stream`, substitutions, prime grids, bits, plugins) with 1-click presets (including the Page 65 Mask 757 lead and Solved Page 72 calibration) and live CLI preview.
+- **Visual Module Chain Builder & Sweep Runner** with a searchable, drag-and-drop module palette (plus 1-tap `+` and `↑`/`↓` controls for phones), flow connectors, live per-stage output previews, and a categorized **Preset Library** (7 verified Known Solves, Theoretical chains, Tried-Log Leads, and User Saved presets persisted in `lpknife/user_presets.json` with save/rename/delete/export/import).
+- **Bundled Runic Font (Zero Boxes):** Ships **Noto Sans Runic** (SIL OFL 1.1, `workbench/static/fonts/OFL.txt`), verified to cover all 29/29 Gematria Primus runes across every rune view.
 - **Quadgram Score Calibration Bar** marking Random (−7.45) and Solved p72 (−5.62) alongside the run's best score, plus CSV/JSON export.
 - **Full Raw Output Inspector** with side-by-side **Rune · Latin · Gematria Prime Value** views preserving word and line breaks, plus step-by-step chain traces.
 - **Page Explorer**, **CLI Run Viewer**, **Research Notebook**, and an interactive **Gematria Primus Calculator**.

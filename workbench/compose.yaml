@@ -7,8 +7,10 @@ services:
       LP_BIND: "0.0.0.0"
       LP_PORT: "3301"
       LPKNIFE_TRIED_LOG: "/data/tried_log.json"
+      LPKNIFE_USER_PRESETS: "/data/user_presets.json"
     volumes:
       - ../:/repo:ro
       - ../lpknife/tried_log.json:/data/tried_log.json:rw
+      - ../lpknife/user_presets.json:/data/user_presets.json:rw
     ports:
       - "127.0.0.1:3301:3301"
