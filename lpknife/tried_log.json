@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "calibration": {
+    "solved_p72": -5.62,
+    "random_avg": -7.45,
+    "lead_threshold": -6.2,
+    "dead_threshold": -6.8
+  },
+  "entries": {
+    "e132155667c6c187": {
+      "hash": "e132155667c6c187",
+      "recipe": {
+        "pages": [
+          65
+        ],
+        "steps": [
+          {
+            "step": "mask",
+            "params": {
+              "keep": 0,
+              "mask": 757,
+              "phase": 10,
+              "reverse_bits": false,
+              "unit": "rune",
+              "width": 12
+            }
+          },
+          {
+            "step": "stream",
+            "params": {
+              "a": 1,
+              "b": 0,
+              "beam": 200,
+              "fskip": null,
+              "key": null,
+              "m": null,
+              "op": "add",
+              "reset": null,
+              "source": "prime_minus_1",
+              "start": 0
+            }
+          },
+          {
+            "step": "group",
+            "params": {
+              "by": "word",
+              "columns": null,
+              "read": "rows",
+              "size": null
+            }
+          }
+        ]
+      },
+      "recipe_cli": "python lpknife.py run --pages 65 --step \"mask:keep=0;phase=10\" --step \"stream:op=add\" --step \"group:by=word\"",
+      "first_tried": "2026-12-27T22:24:58-08:00",
+      "last_tried": "2026-12-27T22:24:58-08:00",
+      "runs": 2,
+      "best_score": -5.124594502635931,
+      "metric": "quad",
+      "scores": {
+        "quad": -5.124594502635931,
+        "qstrict": -5.124594502635931,
+        "words": 0,
+        "cribs": 0,
+        "printable": 1.0,
+        "ioc": 1.0,
+        "low_entropy": -0.6467051786255646,
+        "magic": 0
+      },
+      "top_plaintext": "EA P REA T THEOANG S OEN IAN EOF MEO OE NG NIAD E R GOEUS",
+      "verdict": "lead",
+      "verdict_source": "auto",
+      "notes": ""
+    },
+    "752e47e429058c7d": {
+      "hash": "752e47e429058c7d",
+      "recipe": {
+        "pages": [
+          72
+        ],
+        "steps": [
+          {
+            "step": "stream",
+            "params": {
+              "a": 1,
+              "b": 0,
+              "beam": 200,
+              "fskip": "beam",
+              "key": null,
+              "m": null,
+              "op": "sub",
+              "reset": null,
+              "source": "prime_minus_1",
+              "start": 0
+            }
+          }
+        ]
+      },
+      "recipe_cli": "python lpknife.py run --pages 72 --step \"stream:fskip=beam\"",
+      "first_tried": "2026-12-27T22:24:58-08:00",
+      "last_tried": "2026-12-27T22:24:58-08:00",
+      "runs": 1,
+      "best_score": -4.856976519802641,
+      "metric": "quad",
+      "scores": {
+        "quad": -4.856976519802641,
+        "qstrict": -4.856976519802641,
+        "words": 53,
+        "cribs": 32,
+        "printable": 1.0,
+        "ioc": 2.030812324929972,
+        "low_entropy": -0.5963565442868132,
+        "magic": 0
+      },
+      "top_plaintext": "AN END. WITHIN THE DEEP WEB TH\nERE EXISTS A PAGE THAT HA\nSHES TO.  / \nIT IS THE DUTY OF EUERY PILGR\nIM TO SEEC OUT THIS PAGE.  /",
+      "verdict": "lead",
+      "verdict_source": "auto",
+      "notes": ""
+    },
+    "d67922846d9715a1": {
+      "hash": "d67922846d9715a1",
+      "recipe": {
+        "pages": [
+          65
+        ],
+        "steps": [
+          {
+            "step": "atbash",
+            "params": {
+              "m": null
+            }
+          }
+        ]
+      },
+      "recipe_cli": "python lpknife.py run --pages 65 --step \"atbash\"",
+      "first_tried": "2026-12-27T22:24:58-08:00",
+      "last_tried": "2026-12-27T22:24:58-08:00",
+      "runs": 1,
+      "best_score": -7.512862574819329,
+      "metric": "quad",
+      "scores": {
+        "quad": -7.512862574819329,
+        "qstrict": -7.512862574819329,
+        "words": 4,
+        "cribs": 0,
+        "printable": 1.0,
+        "ioc": 0.8247086247086247,
+        "low_entropy": -0.6537197961632523,
+        "magic": 0
+      },
+      "top_plaintext": "U IB EAHG ED EWOEY NPOOERF NE JUEO\nM WNY EOTHOB ILEARUOE RNE CXEO IAI\nYM IRSNGFH JIAAUG RTH GTNGBSC .  /",
+      "verdict": "dead",
+      "verdict_source": "auto",
+      "notes": ""
+    }
+  }
+}

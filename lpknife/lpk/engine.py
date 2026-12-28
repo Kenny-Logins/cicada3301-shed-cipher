@@ -4,10 +4,11 @@ from . import data
 from .core import Stream, compile_steps, combos, execute, load_all
 from .score import score, METRICS
 from . import sweep as sweepmod
+from .tried import TriedLog, canonical_recipe, recipe_hash
 
 DEFAULTS = dict(name='run', pages='37', concat=False, runes=None, lines=None, section=None, controls=0, seed=3301,
                 rank='quad', top=10, log='all', max_log_mb=200, min_word=4, confirm_above=20000, workers=1,
-                sweep=None, out=None, letters=None)
+                sweep=None, out=None, letters=None, skip_tried=False, log_tried=True, tried_log=None)
 
 
 def normalise(cfg):
@@ -112,17 +113,24 @@ def _metric(sc, m):
 
 
 def _job(args):
-    c, u, seed = args
+    c, u, seed, dead = args
     load_all()
     errors = {}
     out = []
+    skipped = 0
     for key, pname, steps, stream in unit_records(c, u, errors, seed):
+        if seed is None and dead:
+            rec = canonical_recipe(u['pages'], steps, runes=c.get('runes'), lines=c.get('lines'),
+                                   section=c.get('section'), letters=c.get('letters'), concat=c.get('concat'))
+            if recipe_hash(rec) in dead:
+                skipped += 1
+                continue
         sc = score(stream, c['min_word'], c.get('letters'))
         if seed is None:
             out.append((key, pname, steps, sc))
         else:
             out.append((key, {m: _metric(sc, m) for m in METRICS}))
-    return u, out, errors
+    return u, out, errors, skipped
 
 
 def _map(c, jobs):
@@ -152,10 +160,14 @@ def run(cfg, yes=False, dry=False, quiet=False):
     if c['sweep']:
         return run_sweep(c, us, outdir, quiet)
 
+    tlog = TriedLog(c.get('tried_log')) if (c.get('skip_tried') or c.get('log_tried')) else None
+    dead = tlog.dead_hashes() if (tlog and c.get('skip_tried')) else set()
     log = Capped(os.path.join(outdir, 'results.jsonl'), c['max_log_mb']) if c['log'] == 'all' else None
     heaps = {m: [] for m in METRICS}
-    errors, rid, seen = {}, 0, itertools.count()
-    for u, recs, err in _map(c, [(c, u, None) for u in us]):
+    errors, rid, skipped_dead, seen = {}, 0, 0, itertools.count()
+    tried_batch = []
+    for u, recs, err, sk in _map(c, [(c, u, None, dead) for u in us]):
+        skipped_dead += sk
         for k, v in err.items():
             errors[k] = errors.get(k, 0) + v
         for key, pname, steps, sc in recs:
@@ -163,6 +175,10 @@ def run(cfg, yes=False, dry=False, quiet=False):
             rec = dict(id=rid, pages=u['pages'], unit=u['label'], pipeline=pname, steps=steps, **sc)
             if log:
                 log.add(rec)
+            if tlog and c.get('log_tried') and len(tried_batch) <= 500:
+                crec = canonical_recipe(u['pages'], steps, runes=c.get('runes'), lines=c.get('lines'),
+                                        section=c.get('section'), letters=c.get('letters'), concat=c.get('concat'))
+                tried_batch.append(dict(recipe=crec, scores=sc, plaintext=sc.get('text', ''), metric=c['rank']))
             for m in METRICS:
                 v = _metric(sc, m)
                 if v == float('-inf') or (m in ('words', 'cribs', 'magic') and v == 0):
@@ -183,7 +199,7 @@ def run(cfg, yes=False, dry=False, quiet=False):
         same = {k: [] for k in wanted}
         for i in range(c['controls']):
             mx = {m: float('-inf') for m in METRICS}
-            for u, recs, _ in _map(c, [(c, u, c['seed'] + 1000 * i + j) for j, u in enumerate(us)]):
+            for u, recs, _, _ in _map(c, [(c, u, c['seed'] + 1000 * i + j, set()) for j, u in enumerate(us)]):
                 for key, vals in recs:
                     for m in METRICS:
                         mx[m] = max(mx[m], vals[m])
@@ -204,14 +220,25 @@ def run(cfg, yes=False, dry=False, quiet=False):
                                    shuffles_whose_best_of_all_settings_reached_it=sum(x >= v for x in best[m]),
                                    shuffles_reaching_it_with_same_settings=sum(x[m] >= v for x in same[key]))
             tops[m].append(r)
+    if tlog and c.get('log_tried'):
+        if rid <= 500:
+            tlog.record_many(tried_batch)
+        else:
+            top_items = []
+            for r in (tops.get(c['rank']) or []):
+                crec = canonical_recipe(r['pages'], r['steps'], runes=c.get('runes'), lines=c.get('lines'),
+                                        section=c.get('section'), letters=c.get('letters'), concat=c.get('concat'))
+                top_items.append(dict(recipe=crec, scores=r, plaintext=r.get('text', ''), metric=c['rank']))
+            tlog.record_many(top_items)
     json.dump(tops, open(os.path.join(outdir, 'top.json'), 'w'), ensure_ascii=False, indent=1)
     write_summary(c, outdir, tops, rid, log, errors)
     if not quiet:
         print_top(tops[c['rank']] or tops['printable'], c['rank'], min(c['top'], 5))
-        print(f"\n{rid:,} outputs. Folder: {outdir}" + (f"  ({log.omitted:,} not logged: size cap)" if log and log.omitted else ''))
+        sk_msg = f"  ({skipped_dead:,} skipped: logged dead)" if skipped_dead else ''
+        print(f"\n{rid:,} outputs.{sk_msg} Folder: {outdir}" + (f"  ({log.omitted:,} not logged: size cap)" if log and log.omitted else ''))
         if errors:
             print(f'{len(errors)} step errors (first 3):', *list(errors)[:3], sep='\n  ')
-    return dict(dir=outdir, n=rid, tops=tops, errors=errors)
+    return dict(dir=outdir, n=rid, skipped_dead=skipped_dead, tops=tops, errors=errors)
 
 
 def chain(steps):

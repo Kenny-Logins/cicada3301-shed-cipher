@@ -45,7 +45,9 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `shed_cipher/shed_genre.py`, `shed_musical.py`, `shed_song.py` | Genre/vibe arrangements for the embedder |
 | `examples/` | Songs with `yougotitgreatjob` hidden in the notes (MP3, MIDI, score PDF) |
 | `data/` | `master.txt` (Liber Primus rune transcription), word list, `ngrams.npz`, `interconnectedness_notes.csv` (Jon's 942-note transcription) |
-| `lpknife/lpknife.py` | lpknife command line: `run`, `list`, `wizard`, `selftest`, `replay` |
+| `lpknife/lpknife.py` | lpknife command line: `run`, `list`, `log`, `ui`, `wizard`, `selftest`, `replay` |
+| `lpknife/tried_log.json` | Persistent tried-methods log shared by CLI (`--skip-tried`, `log`) and Workbench UI |
+| `workbench/` | Local LPKnife Workbench web UI (`server.py`, `static/{index.html,style.css,app.js,logo.png}`) |
 | `lpknife/lpk/` | lpknife library (steps, engine, scoring, sweeps, wizard, selftest) |
 | `lpknife/presets/` | JSON presets |
 | `lpknife/plugins/` | Auto-loaded plugins: `example_plugin.py` (template), `unwrap_image.py` (step `unwrap_jpeg`) |

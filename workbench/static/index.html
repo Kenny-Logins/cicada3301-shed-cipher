@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LPKnife Workbench · 3301</title>
+  <link rel="icon" href="logo.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="crt">
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <aside id="sidebar">
+    <div class="brand">
+      <div class="logo-wrap">
+        <img src="logo.png" alt="LPKnife Cicada">
+      </div>
+      <div class="brand-meta">
+        <span class="brand-tag">CICADA · 3301</span>
+        <span class="brand-sub">LIBER PRIMUS WORKBENCH</span>
+      </div>
+    </div>
+
+    <nav id="nav" aria-label="Main navigation"></nav>
+
+    <div class="sidebar-footer">
+      <div class="tried-mini" id="tried-mini">
+        <span class="mini-label">TRIED LOG</span>
+        <div class="mini-counts">
+          <span class="pill lead" title="Leads"><b id="sb-leads">0</b> lead</span>
+          <span class="pill dead" title="Dead (skippable)"><b id="sb-dead">0</b> dead</span>
+        </div>
+      </div>
+      <label class="crt-toggle">
+        <input type="checkbox" id="crt-toggle" checked>
+        <span>CRT scanlines</span>
+      </label>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="toggle-sidebar" class="icon-btn" aria-label="Toggle sidebar" title="Toggle sidebar">☰</button>
+        <div class="crumb-wrap">
+          <span class="crumb-prefix">3301 //</span>
+          <span id="crumb">Chain Workbench</span>
+        </div>
+      </div>
+      <div class="rune-strip" aria-hidden="true" title="Gematria Primus">
+        ᚠ ᚢ ᚦ ᚩ ᚱ ᚳ ᚷ ᚹ ᚻ ᚾ ᛁ ᛄ ᛇ ᛈ ᛉ ᛋ ᛏ ᛒ ᛖ ᛗ ᛚ ᛝ ᛟ ᛞ ᚪ ᚫ ᚣ ᛡ ᛠ
+      </div>
+      <div class="topbar-right">
+        <span class="status-dot" id="server-status">● LPK Engine Ready</span>
+      </div>
+    </header>
+
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="view"></div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

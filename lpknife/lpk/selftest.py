@@ -73,6 +73,7 @@ def run():
     print(f"{'PASS' if ok else 'FAIL'}  5-layer Base32 reading (back, forward) = {got}")
     ok_all &= new_features()
     ok_all &= mask_group_features()
+    ok_all &= tried_log_features()
     print('SELFTEST', 'PASSED' if ok_all else 'FAILED')
     return ok_all
 
@@ -217,4 +218,54 @@ def mask_group_features():
           gr.data == m.data and gc.data == [m.data[r * 5 + c] for c in range(5) for r in range(6) if r * 5 + c < 29])
     b = Stream('bytes', bytes(range(24)))
     check('mask accepts bytes', len(run_(['mask:mask=757;keep=0'], b).data) < 24)
+    return ok_all
+
+
+def tried_log_features():
+    """Persistent tried-methods log: canonical hashing, auto/user verdicts, persistence, skip-tried, export."""
+    import os, tempfile
+    from . import engine
+    from .tried import TriedLog, canonical_recipe, recipe_hash
+    ok_all = True
+
+    def check(name, cond):
+        nonlocal ok_all
+        ok_all &= bool(cond)
+        print(f"{'PASS' if cond else 'FAIL'}  {name}")
+
+    r1 = canonical_recipe([65], [{'step': 'mask', 'mask': 757, 'phase': 10, 'keep': 0}])
+    r2 = canonical_recipe([65], [{'step': 'mask', 'keep': 0, 'phase': 10, 'mask': 757}])
+    check('canonical recipe hash is independent of parameter order', recipe_hash(r1) == recipe_hash(r2))
+
+    with tempfile.TemporaryDirectory() as td:
+        lp = os.path.join(td, 'tried_log.json')
+        tl = TriedLog(lp)
+        e_lead = tl.record(r1, {'quad': -5.1246, 'words': 4, 'cribs': 0}, plaintext='EA P REA T THEOANG')
+        check('auto verdict flags strong score (-5.1246) as lead', e_lead['verdict'] == 'lead')
+
+        r_dead = canonical_recipe([65], [{'step': 'atbash'}])
+        e_dead = tl.record(r_dead, {'quad': -7.65, 'words': 0, 'cribs': 0}, plaintext='XYZQWERTY')
+        check('auto verdict flags random-range score (-7.65) as dead while preserving plaintext',
+              e_dead['verdict'] == 'dead' and e_dead['top_plaintext'] == 'XYZQWERTY')
+
+        # Persistence across reload
+        tl2 = TriedLog(lp)
+        check('tried log persists across reload', tl2.is_dead(e_dead['hash']) and not tl2.is_dead(e_lead['hash']))
+
+        # User verdict override survives re-run
+        tl2.set_verdict(e_dead['hash'], verdict='lead', notes='keep watching')
+        e_again = tl2.record(r_dead, {'quad': -7.65, 'words': 0, 'cribs': 0}, plaintext='XYZQWERTY')
+        check('user verdict override is preserved across re-runs',
+              e_again['verdict'] == 'lead' and e_again['verdict_source'] == 'user' and e_again['runs'] == 2)
+
+        # Skip-tried in engine.run
+        tl2.set_verdict(e_dead['hash'], verdict='dead')
+        res = engine.run(dict(pages='65', steps=['atbash'], skip_tried=True, log_tried=False,
+                              tried_log=lp, log='none', out=os.path.join(td, 'out')), yes=True, quiet=True)
+        check('engine.run --skip-tried skips dead recipe', res['n'] == 0 and res['skipped_dead'] == 1)
+
+        csv_out = tl2.export_csv()
+        check('tried log exports valid CSV and JSON', e_lead['hash'] in csv_out and 'EA P REA T THEOANG' in csv_out
+              and e_lead['hash'] in tl2.export_json())
+
     return ok_all

@@ -3,6 +3,7 @@ from .core import STEPS, load_all
 from .data import ROOT, select_pages, status, load_unit
 from .score import METRICS, MAGICS
 from . import engine
+from .tried import TriedLog, VERDICTS
 from .banner import BANNER
 
 
@@ -47,16 +48,64 @@ def listing(what, name):
             print(f'{n:3d}  {status(n):8s} {len(v):4d} runes' + (f'  (LP2 image {n - 16})' if n >= 16 else ''))
 
 
+def handle_log(a):
+    tlog = TriedLog(a.tried_log)
+    if a.log_cmd == 'stats':
+        st = tlog.stats()
+        print(f"Tried log: {tlog.path}")
+        print(f"  total:    {st['total']}")
+        print(f"  lead:     {st['lead']}")
+        print(f"  dead:     {st['dead']}")
+        print(f"  untested: {st['untested']}")
+    elif a.log_cmd == 'list':
+        rows = tlog.list_entries(verdict=a.verdict, page=a.page, q=a.q, sort=a.sort, limit=a.limit)
+        if not rows:
+            print('No matching entries in tried log.')
+            return
+        for e in rows:
+            sc = f"{e['best_score']:.4f}" if isinstance(e.get('best_score'), (int, float)) else 'n/a'
+            pages = '+'.join(map(str, e.get('recipe', {}).get('pages') or []))
+            print(f"{e['hash']}  [{e['verdict']:8s}]  {e.get('metric','quad')}={sc:>8s}  p{pages}  runs={e.get('runs',1)}  {e.get('last_tried','')}")
+            print(f"  cli:  {e.get('recipe_cli','')}")
+            print(f"  text: {e.get('top_plaintext','')}")
+            if e.get('notes'):
+                print(f"  note: {e['notes']}")
+    elif a.log_cmd == 'set':
+        if a.verdict is None and a.notes is None:
+            sys.exit('provide --verdict and/or --notes')
+        e = tlog.set_verdict(a.hash, verdict=a.verdict, notes=a.notes)
+        print(f"Updated {e['hash']}: verdict={e['verdict']} ({e['verdict_source']}) notes={e.get('notes', '')!r}")
+    elif a.log_cmd == 'export':
+        out = tlog.export_csv() if a.format == 'csv' else tlog.export_json()
+        if a.out:
+            with open(a.out, 'w', encoding='utf-8') as f:
+                f.write(out)
+            print(f"Exported tried log ({a.format}) to {a.out}")
+        else:
+            print(out)
+
+
+def handle_ui(a):
+    repo_root = os.path.abspath(os.path.join(ROOT, '..'))
+    srv_path = os.path.join(repo_root, 'workbench', 'server.py')
+    if not os.path.isfile(srv_path):
+        sys.exit(f'Workbench server not found at {srv_path}')
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('lpknife_workbench_server', srv_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.serve(host=a.host, port=a.port)
+
+
 def main(argv=None):
     for st in (sys.stdout, sys.stderr):
         if hasattr(st, 'reconfigure'):
             st.reconfigure(errors='replace')
 
-    # display startup banner
     if sys.stdout.isatty():
         print(BANNER)
         print()
-        
+
     ap = argparse.ArgumentParser(prog='lpknife.py', description='Liber Primus solving Swiss Army knife')
     sub = ap.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('run', help='run a preset and/or a chain of --step')
@@ -80,11 +129,38 @@ def main(argv=None):
     r.add_argument('--sweep-op', choices=('xor', 'add', 'sub', 'mod29_sub', 'mod29_add'))
     r.add_argument('--sweep-offsets', help='all or start:end')
     r.add_argument('--max-hits', type=int, help='stored hits per signature in a sweep (counts are always complete)')
+    r.add_argument('--skip-tried', action='store_true', default=None, help='skip recipes already logged as dead in tried_log.json')
+    r.add_argument('--no-log-tried', action='store_true', help='do not write this run to tried_log.json')
+    r.add_argument('--tried-log', help='path to tried_log.json (default: lpknife/tried_log.json)')
     r.add_argument('--yes', action='store_true', help='do not ask before a large run')
     r.add_argument('--dry-run', action='store_true', help='show the size estimate only')
+
     l = sub.add_parser('list', help='list steps | transforms | readings | scorers | presets | pages')
     l.add_argument('what', choices=('steps', 'transforms', 'readings', 'scorers', 'presets', 'pages'))
     l.add_argument('name', nargs='?')
+
+    lg = sub.add_parser('log', help='inspect, tag, or export the persistent tried-methods log')
+    lg.add_argument('--tried-log', help='path to tried_log.json')
+    lg_sub = lg.add_subparsers(dest='log_cmd', required=True)
+    lg_list = lg_sub.add_parser('list', help='list tried recipes')
+    lg_list.add_argument('--verdict', choices=('all',) + VERDICTS, default='all')
+    lg_list.add_argument('--page', type=int)
+    lg_list.add_argument('--q', help='search hash, CLI, plaintext or notes')
+    lg_list.add_argument('--sort', choices=('last_tried', 'first_tried', 'best_score', 'runs'), default='last_tried')
+    lg_list.add_argument('--limit', type=int, default=50)
+    lg_set = lg_sub.add_parser('set', help='set verdict or notes on a logged recipe')
+    lg_set.add_argument('hash')
+    lg_set.add_argument('--verdict', choices=VERDICTS)
+    lg_set.add_argument('--notes')
+    lg_sub.add_parser('stats', help='show tried-log counts')
+    lg_exp = lg_sub.add_parser('export', help='export tried log to JSON or CSV')
+    lg_exp.add_argument('--format', choices=('json', 'csv'), default='json')
+    lg_exp.add_argument('--out')
+
+    ui = sub.add_parser('ui', help='launch the LPKnife Workbench web UI')
+    ui.add_argument('--host', default=os.getenv('LP_BIND', '127.0.0.1'))
+    ui.add_argument('--port', type=int, default=int(os.getenv('LP_PORT', '3301')))
+
     sub.add_parser('wizard', help='interactive menu')
     sub.add_parser('selftest', help='validate on solved pages')
     p = sub.add_parser('replay', help='recompute a logged result'); p.add_argument('rundir'); p.add_argument('id', type=int)
@@ -92,6 +168,10 @@ def main(argv=None):
     try:
         if a.cmd == 'list':
             listing(a.what, a.name)
+        elif a.cmd == 'log':
+            handle_log(a)
+        elif a.cmd == 'ui':
+            handle_ui(a)
         elif a.cmd == 'wizard':
             from . import wizard
             wizard.run()
@@ -103,9 +183,11 @@ def main(argv=None):
         else:
             cfg = load_preset(a.preset) if a.preset else {}
             for k in ('pages', 'concat', 'runes', 'lines', 'section', 'name', 'controls', 'seed', 'rank', 'top', 'log',
-                      'max_log_mb', 'min_word', 'workers', 'out', 'letters'):
+                      'max_log_mb', 'min_word', 'workers', 'out', 'letters', 'skip_tried', 'tried_log'):
                 if getattr(a, k) is not None:
                     cfg[k] = getattr(a, k)
+            if a.no_log_tried:
+                cfg['log_tried'] = False
             if a.step:
                 cfg.pop('pipelines', None); cfg['steps'] = a.step
             if a.sweep or a.sweep_op or a.sweep_offsets or a.max_hits:
@@ -119,7 +201,7 @@ def main(argv=None):
             if not cfg:
                 sys.exit('give --preset and/or --step (or use: lpknife.py wizard)')
             engine.run(cfg, yes=a.yes, dry=a.dry_run)
-    except (ValueError, FileNotFoundError) as e:
+    except (ValueError, FileNotFoundError, KeyError) as e:
         sys.exit(f'error: {e}')
     except (KeyboardInterrupt, EOFError):
         sys.exit('\nstopped')

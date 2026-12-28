@@ -1,0 +1,14 @@
+services:
+  workbench:
+    image: python:3.12-slim
+    command: >
+      sh -c "pip install --no-cache-dir numpy && python -B /repo/workbench/server.py"
+    environment:
+      LP_BIND: "0.0.0.0"
+      LP_PORT: "3301"
+      LPKNIFE_TRIED_LOG: "/data/tried_log.json"
+    volumes:
+      - ../:/repo:ro
+      - ../lpknife/tried_log.json:/data/tried_log.json:rw
+    ports:
+      - "127.0.0.1:3301:3301"

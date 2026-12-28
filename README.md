@@ -24,6 +24,7 @@ AI agents: see [AGENTS.md](AGENTS.md) for commands, testing and conventions.
 | `shed_cipher/` | Embedder (`shed_embed.py`), extractor (`shed_extract.py`) and the composer code behind them |
 | `examples/` | Songs with `yougotitgreatjob` hidden in the notes (MP3, MIDI, score) |
 | `lpknife/` | A Swiss Army knife for testing ideas against the Liber Primus pages. [Its README](lpknife/README.md) |
+| `workbench/` | Local Cicada 3301 web UI for LPKnife with visual chain builder and persistent tried-methods log. [Its README](workbench/README.md) |
 | `data/` | Rune transcription, word list, letter frequencies, my note transcription. [Credits](data/README.md) |
 
 ## Quick start
@@ -45,6 +46,7 @@ python3 shed_cipher/shed_extract.py data/interconnectedness_notes.csv
 
 # Liber Primus toolkit
 python3 lpknife/lpknife.py selftest
+python3 lpknife/lpknife.py ui      # launch local web workbench at http://127.0.0.1:3301
 python3 lpknife/lpknife.py wizard
 python3 lpknife/lpknife.py run --preset shed_notes --pages 37
 ```

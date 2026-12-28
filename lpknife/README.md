@@ -287,3 +287,59 @@ Values can be swept with commas, as usual:
 * The words score on rune text counts overlapping sub-words. ioc and low_entropy rankings are topped by degenerate outputs such as all F.
 * Shuffled controls do not apply to sweeps (the expected-by-chance column is the comparison there).
 * Runs keep one page's outputs in memory; very large scans are better split by page.
+
+## Workbench Web UI
+
+LPKnife includes a local, offline-first web front end in `../workbench/` backed directly by the `lpk` Python package (no extra dependencies beyond Python 3.10+ stdlib and `numpy`).
+
+Launch with one command from the repository root:
+
+```bash
+python lpknife/lpknife.py ui
+```
+
+(Or `python workbench/server.py`.) Open **http://127.0.0.1:3301**.
+
+What it provides:
+- **Visual Chain Builder & Sweep Runner** for every registered LPKnife step (`mask`, `group`, `stream`, substitutions, prime grids, bits, plugins) with 1-click presets (including the Page 65 Mask 757 lead and Solved Page 72 calibration) and live CLI preview.
+- **Quadgram Score Calibration Bar** marking Random (−7.45) and Solved p72 (−5.62) alongside the run's best score, plus CSV/JSON export.
+- **Full Raw Output Inspector** with side-by-side **Rune · Latin · Gematria Prime Value** views preserving word and line breaks, plus step-by-step chain traces.
+- **Page Explorer**, **CLI Run Viewer**, **Research Notebook**, and an interactive **Gematria Primus Calculator**.
+
+Interactive UI sweeps are capped at 5,000 combinations per request; use the CLI for larger scans.
+
+## Persistent Tried-Methods Log (`tried_log.json`)
+
+Both the CLI and Workbench share a single persistent tried-methods log at `lpknife/tried_log.json` (override with `LPKNIFE_TRIED_LOG` or `--tried-log`).
+
+### Design & Format
+
+Each evaluated recipe is normalized to a canonical JSON structure (ordered pages, ordered steps with sorted parameters and defaults filled, plus slice/letter options) and hashed with SHA-256 (16-char hex ID). Each entry in `tried_log.json` stores:
+
+- `hash`: deterministic 16-char SHA-256 ID of the canonical recipe
+- `recipe`: canonical `{pages, steps, ...}` object
+- `recipe_cli`: copy-pasteable `lpknife.py run ...` command
+- `first_tried`, `last_tried`, `runs`: ISO-8601 timestamps and run count
+- `best_score`, `metric`, `scores`: quadgram and auxiliary metrics
+- `top_plaintext`: complete raw plaintext output (never truncated or deleted)
+- `verdict` (`lead` | `dead` | `untested`), `verdict_source` (`auto` | `user`), `notes`
+
+Auto verdicts use the calibration scale (information only):
+- `lead`: `quad >= -6.20` or any Cicada crib / file signature hit
+- `dead`: `quad < -6.80` with no crib/signature hits and few dictionary words
+- `untested`: borderline scores between `-6.80` and `-6.20`
+
+Manual verdicts set by the user are never overwritten by future auto-runs. Nothing is ever deleted: `dead` only marks a recipe as skippable while preserving its full raw output.
+
+### CLI Usage
+
+```bash
+# Skip recipes already logged as dead
+python lpknife.py run --pages 65 --step "mask:mask=757,721;phase=0..11;keep=0,1" --step "stream:source=prime_minus_1;op=add" --skip-tried
+
+# Inspect, filter, re-tag, or export the tried log
+python lpknife.py log stats
+python lpknife.py log list --verdict lead --page 65
+python lpknife.py log set <hash> --verdict dead --notes "checked against controls"
+python lpknife.py log export --format csv --out tried_export.csv
+```
