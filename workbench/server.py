@@ -1313,6 +1313,17 @@ class Handler(SimpleHTTPRequestHandler):
 def serve(host=None, port=None):
     bind_host = host or os.getenv('LP_BIND', '127.0.0.1')
     bind_port = int(port or os.getenv('LP_PORT', '3301'))
+    if _images_dir() is None:
+        print('Page images not found; downloading them once to images/liber-primus-complete/ (about 50 MB)...', flush=True)
+        try:
+            from fetch_images import fetch as _fetch_images
+        except ImportError:
+            import importlib.util as _ilu
+            _spec = _ilu.spec_from_file_location('fetch_images', BASE / 'fetch_images.py')
+            _mod = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_mod)
+            _fetch_images = _mod.fetch
+        if not _fetch_images():
+            print('Image download incomplete. Run: python workbench/fetch_images.py  (or set LPKNIFE_IMAGES)', flush=True)
     srv = ThreadingHTTPServer((bind_host, bind_port), Handler)
     print(f'LPKnife Workbench running at http://{bind_host}:{bind_port}  (Ctrl+C to stop)', flush=True)
     try:
