@@ -70,3 +70,9 @@ The preset library has a **Comprehensive Analysis** tab. It holds `lpknife/prese
 
 ## Page images
 The 75 page images (00.jpg–74.jpg) are not stored in this repo. On first start, the Workbench downloads them once (about 50 MB) from the public scream314/cicada3301 archive into `images/liber-primus-complete/` (gitignored) and checks each file's SHA-256. To fetch manually: `python workbench/fetch_images.py`. To use your own copy, set `LPKNIFE_IMAGES=/path/to/folder`.
+
+## Page Overlay rune selection
+
+In **08 Page Overlay**, choose **Select: Box / Click** or **Select: Lasso**, then choose an active layer or **All visible layers**. Click a rune, drag a rectangle, or draw a lasso. Shift and **Add mode** add runes; Ctrl/Cmd toggles them. **Pan view** moves the view, and **Move layer** restores the original layer dragging. On a touch screen, two fingers pan and zoom.
+
+The **Overlay selection** panel below the canvas has typed ranges and a readout for each layer, plus interleaved-overlap, A-then-B and B-then-A combined views. Each view can be used as input or key, copied, sent to Rune Select, or cleared. Clicking a pair in **Find overlaps** selects that pair.
