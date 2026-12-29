@@ -4,3 +4,7 @@ shed_out/
 lpk_runs/
 presets_user/
 .DS_Store
+
+# local tried-methods log (kept on the research box only)
+lpknife/tried_log.json
+lpknife/tried_log.json.*
