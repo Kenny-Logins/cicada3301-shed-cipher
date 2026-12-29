@@ -53,3 +53,17 @@ Keep the server bound to loopback (`127.0.0.1`). It has no authentication and ru
 ## Comprehensive Analysis presets and music modules
 
 The preset library has a **Comprehensive Analysis** tab. It holds `lpknife/presets/ca_*.json`, the presets whose `"category"` is `"comprehensive"`. The palette group **music** contains the new steps `dyad`, `harmonic_pair`, `prime_interval`, `midi_map`, `scale_key` and `rune_scale` (see `lpknife/README.md`).
+
+## Rune Select and Page Overlay (step 1)
+
+- **07 Rune Select**: click, drag, Shift-click, Ctrl/Cmd-click or type ranges (`L3:5-L4:12`, `L8-L9`, `#17`, `P49:` prefix) to pick runes from the transcription, across pages. Live readout of counts, Latin, indices, primes and sums. **Use as input** / **Use as key** send the selection to the Chain Builder; copy buttons for runes, Latin and indices.
+- **08 Page Overlay**: layer view of 2+ page images with opacity, rotation, flips, scale, dx/dy (drag or type, full-resolution pixels), blend modes, order, zoom/pan, per-layer cursor coordinates, and saved/exported JSON presets. Built-in preset: image 66 shifted (−762, +564) onto image 49.
+- Endpoints: `/api/layout/<master>`, `/api/images`, `/api/images/NN.jpg[?size=half]`. Images folder: `LPKNIFE_IMAGES` or `../images/scream314/assets/2014/liber-primus-complete`.
+
+
+## Image Rune Selection, Fix Mode & Overlapping Runes (Steps 2–3)
+
+- **Rune boxes (`data/rune_boxes/<master>.json`):** Pre-computed bounding boxes for all 72 rune-bearing pages (full-resolution 2400×3600 px coordinates), served merged with manual overrides via `GET /api/boxes/<master>`.
+- **07 Rune Select (image view):** Toggle between **Side-by-side**, **Image**, and **Text** views. Select runes directly on the page image by **click**, **rectangle drag**, or **freehand lasso** (with Shift/Ctrl/Add-mode modifiers), synced live with the transcription view, readout, *Use as input*, and *Use as key*. Unmatched lines render as orange hatched bands and remain selectable from the text view.
+- **Fix Mode:** Click **Fix mode** in Rune Select to click any matched or unmatched raw box (or draw a new box) and click its target rune in the text view (or mark *Not a rune*). Corrections save to `data/rune_boxes_overrides.json` via `POST /api/boxes/<master>/override` and take precedence over auto boxes.
+- **08 Page Overlay — Overlapping Runes:** Pick any two rune-bearing layers, choose *Centre inside box* or *Any box intersect*, and click **Find overlaps** to list overlapping rune pairs under the active layer transforms, highlight them on the canvas, and send either or both sets straight to Rune Select.

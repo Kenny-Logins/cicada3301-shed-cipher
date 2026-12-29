@@ -12,6 +12,7 @@ from urllib.parse import urlparse, parse_qs, unquote
 import datetime
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -513,11 +514,24 @@ def _run_chain(payload):
         page_groups = [nums] if concat else [[n] for n in nums]
 
     units = []
-    for g in page_groups:
-        vals, seps = lpk_data.load_unit(g, runes_slice, lines_slice, section_slice)
-        if vals:
-            label = str(g[0]) if len(g) == 1 else '+'.join(map(str, g))
-            units.append({'pages': g, 'label': label, 'vals': vals, 'seps': seps})
+    custom_items = payload.get('input_items') or None
+    custom_text = None
+    if custom_items:
+        if not isinstance(custom_items, list):
+            raise ValueError('input_items must be a list of {page, n}')
+        custom_text = _selection_text(custom_items)
+        vals, seps, _, _ = lpk_data.parse_runes(custom_text)
+        src_pages = sorted({int(it['page']) for it in custom_items})
+        units.append({'pages': src_pages, 'label': 'selection', 'vals': vals, 'seps': seps, 'custom': True})
+        # A hand-picked selection is not a page recipe: never match or write tried-log entries for it.
+        skip_tried = False
+        log_tried = False
+    else:
+        for g in page_groups:
+            vals, seps = lpk_data.load_unit(g, runes_slice, lines_slice, section_slice)
+            if vals:
+                label = str(g[0]) if len(g) == 1 else '+'.join(map(str, g))
+                units.append({'pages': g, 'label': label, 'vals': vals, 'seps': seps})
 
     if not units:
         raise ValueError(f'No runes found for pages={pages_spec!r}')
@@ -538,7 +552,7 @@ def _run_chain(payload):
     tried_batch = []
 
     for u in units:
-        start = Stream('num', u['vals'], mod=29, seps=u['seps'], tag='rune', page=u['pages'][0])
+        start = Stream('num', u['vals'], mod=29, seps=u['seps'], tag='rune', page=(u['pages'][0] if u['pages'] else None))
         for steps_used, out_stream in execute(comp, start, errors):
             crec = canonical_recipe(
                 u['pages'], steps_used,
@@ -557,7 +571,7 @@ def _run_chain(payload):
                 'unit': u['label'],
                 'steps': steps_used,
                 'recipe': crec,
-                'cli_cmd': recipe_to_cli(crec),
+                'cli_cmd': ('# custom rune selection (Workbench Rune Select); input: ' + custom_text) if custom_text else recipe_to_cli(crec),
                 'kind': out_stream.kind,
                 'mod': out_stream.mod,
                 'tag': out_stream.tag,
@@ -622,7 +636,7 @@ def _run_chain(payload):
     step_trace = None
     if len(units) == 1 and n_combos == 1 and len(results) == 1:
         u = units[0]
-        cur = Stream('num', u['vals'], mod=29, seps=u['seps'], tag='rune', page=u['pages'][0])
+        cur = Stream('num', u['vals'], mod=29, seps=u['seps'], tag='rune', page=(u['pages'][0] if u['pages'] else None))
         step_trace = [{
             'index': 0,
             'step': f"Page {u['label']} (input runes)",
@@ -667,11 +681,355 @@ def _run_chain(payload):
             'best_quad': best_quad,
             'calibration': CALIBRATION,
             'errors': errors,
+            'custom_input': custom_text,
         },
         'results': top_results,
         'step_trace': step_trace,
         'tried_stats': tlog.stats(),
     }
+
+
+# -------------------------------------------------------------------------
+# Step 1 additions: per-page line/rune layout (rune selection) and page images (overlay)
+# -------------------------------------------------------------------------
+IMAGE_W, IMAGE_H = 2400, 3600
+_IMG_CACHE = Path(os.environ.get('LPKNIFE_IMAGE_CACHE') or '/tmp/lpknife_workbench_imgcache')
+
+
+def image_for_master(m):
+    """master 1 = img 01; master m = img m+1 for m >= 2 (img 00 = cover, img 02 = chapter title)."""
+    return 1 if m == 1 else m + 1
+
+
+def master_for_image(i):
+    if i == 1:
+        return 1
+    if i >= 3:
+        return i - 1
+    return None
+
+
+def _images_dir():
+    cands = []
+    if os.environ.get('LPKNIFE_IMAGES'):
+        cands.append(Path(os.environ['LPKNIFE_IMAGES']))
+    cands.append(REPO.parent / 'images' / 'scream314' / 'assets' / '2014' / 'liber-primus-complete')
+    cands.append(REPO / 'images' / 'liber-primus-complete')
+    for c in cands:
+        if c.is_dir():
+            return c.resolve()
+    return None
+
+
+def _images_list():
+    d = _images_dir()
+    out = []
+    if d is None:
+        return {'dir': None, 'images': [], 'half_available': False}
+    rune_pages = set(lpk_data.pages())
+    for f in sorted(d.glob('*.jpg')):
+        if not re.fullmatch(r'\d{2}', f.stem):
+            continue
+        i = int(f.stem)
+        m = master_for_image(i)
+        out.append({
+            'image': i,
+            'file': f.name,
+            'master': m,
+            'has_runes': (m in rune_pages) if m is not None else False,
+            'status': lpk_data.status(m) if m in rune_pages else ('no runes' if m is not None else 'not a text page'),
+            'bytes': f.stat().st_size,
+        })
+    try:
+        import PIL  # noqa: F401
+        half = True
+    except ImportError:
+        half = False
+    return {'dir': str(d), 'width': IMAGE_W, 'height': IMAGE_H, 'images': out, 'half_available': half}
+
+
+def _image_bytes(name, half=False):
+    """Return (bytes, content_type) for NN.jpg inside the images folder only, or None."""
+    d = _images_dir()
+    if d is None or not re.fullmatch(r'\d{2}\.jpg', name):
+        return None
+    target = (d / name).resolve()
+    if not target.is_file() or target.parent != d:
+        return None
+    if half:
+        try:
+            from PIL import Image
+        except ImportError:
+            half = False
+    if half:
+        _IMG_CACHE.mkdir(parents=True, exist_ok=True)
+        cached = _IMG_CACHE / (target.stem + '_half.jpg')
+        if not cached.is_file() or cached.stat().st_mtime < target.stat().st_mtime:
+            with Image.open(target) as im:
+                im = im.convert('RGB')
+                im = im.resize((max(1, im.width // 2), max(1, im.height // 2)), Image.LANCZOS)
+                tmp = cached.with_suffix('.tmp')
+                im.save(tmp, 'JPEG', quality=85)
+                os.replace(tmp, cached)
+        return cached.read_bytes(), 'image/jpeg'
+    return target.read_bytes(), 'image/jpeg'
+
+
+def _page_layout(n):
+    """Line-by-line structure of master page n.
+    Lines are the '/'-terminated lines of master.txt (same numbering as lpk parse_runes).
+    Rune positions: n = 1-based within the page, k = 1-based within the line."""
+    raw_pages = lpk_data.pages()
+    if n not in raw_pages:
+        return None
+    text = raw_pages[n]
+    vals, seps, lns, sects = lpk_data.parse_runes(text)
+    segments = text.split('/')
+    lines = []
+    rune_no = 0
+    ri = 0  # index into vals
+    for li, seg in enumerate(segments, 1):
+        items = []
+        k = 0
+        pending_marks = ''
+        for c in seg:
+            if c in lpk_data.IDX:
+                if pending_marks:
+                    items.append({'t': 'mark', 's': pending_marks})
+                    pending_marks = ''
+                rune_no += 1
+                k += 1
+                v = lpk_data.IDX[c]
+                items.append({
+                    't': 'rune', 'n': rune_no, 'k': k, 'i': v,
+                    'lpk_line': lns[rune_no - 1] if rune_no - 1 < len(lns) else None,
+                    'r': c, 'l': lpk_data.LAT[v], 'p': lpk_data.PRIME_VALUES[v],
+                })
+                ri += 1
+            elif c in '\n \t':
+                continue
+            else:
+                pending_marks += c
+        if pending_marks:
+            items.append({'t': 'mark', 's': pending_marks})
+        is_last = li == len(segments)
+        if is_last and not any(it['t'] == 'rune' for it in items) and not any(
+                ch.isalnum() for it in items for ch in it.get('s', '')):
+            # trailing "& $" page-end markers: keep them attached as a note, not a line
+            if items and lines:
+                lines[-1]['end_marks'] = ''.join(it.get('s', '') for it in items)
+            continue
+        lpk_lines = [it['lpk_line'] for it in items if it['t'] == 'rune']
+        lines.append({'line': li, 'lpk_line': lpk_lines[0] if lpk_lines else None,
+                      'items': items, 'runes': k, 'slash': not is_last})
+    img = image_for_master(n)
+    return {
+        'page': n,
+        'image': img,
+        'status': lpk_data.status(n),
+        'solved': n in lpk_data.SOLVED,
+        'runes': rune_no,
+        'lines': lines,
+        'line_count': len(lines),
+        'raw': text,
+    }
+
+
+def _selection_text(items):
+    """items: [{'page': p, 'n': n}] in selection order -> rune text with original separators
+    kept between runes that are adjacent in reading order on the same page; '-' between
+    non-adjacent runes of one page; '&' at a page change."""
+    raw_pages = lpk_data.pages()
+    cache = {}
+    out = []
+    prev = None
+    for it in items:
+        p = int(it['page']); n = int(it['n'])
+        if p not in raw_pages:
+            raise ValueError(f'page {p} has no transcription')
+        if p not in cache:
+            cache[p] = lpk_data.parse_runes(raw_pages[p])
+        vals, seps = cache[p][0], cache[p][1]
+        if not 1 <= n <= len(vals):
+            raise ValueError(f'page {p} has no rune #{n}')
+        if prev is not None:
+            pp, pn = prev
+            if pp != p:
+                out.append('&')
+            elif n == pn + 1:
+                out.append(seps[pn - 1] if pn - 1 < len(seps) else '')
+            else:
+                out.append('-')
+        out.append(lpk_data.RUNES[vals[n - 1]])
+        prev = (p, n)
+    return ''.join(out)
+
+
+
+# -------------------------------------------------------------------------
+# Step 2/3 additions: rune bounding boxes & manual overrides
+# -------------------------------------------------------------------------
+RUNE_BOXES_DIR = BASE / 'data' / 'rune_boxes'
+RUNE_OVERRIDES_FILE = BASE / 'data' / 'rune_boxes_overrides.json'
+
+
+def _load_box_overrides():
+    if not RUNE_OVERRIDES_FILE.is_file():
+        return {}
+    try:
+        data = json.loads(RUNE_OVERRIDES_FILE.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_box_overrides(data):
+    RUNE_OVERRIDES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = RUNE_OVERRIDES_FILE.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    os.replace(tmp, RUNE_OVERRIDES_FILE)
+
+
+def _page_boxes(m):
+    """Load auto-detected rune boxes for master page m and merge manual overrides."""
+    f = (RUNE_BOXES_DIR / f'{int(m)}.json').resolve()
+    if not f.is_file() or f.parent != RUNE_BOXES_DIR.resolve():
+        return None
+    base = json.loads(f.read_text(encoding='utf-8'))
+    lay = _page_layout(int(m))
+    rune_meta = {}
+    line_runes = {}
+    if lay:
+        for ln in lay['lines']:
+            rns = [it for it in ln['items'] if it['t'] == 'rune']
+            if rns:
+                line_runes[ln['line']] = rns
+                for it in rns:
+                    rune_meta[it['n']] = {'line': ln['line'], 'k': it['k'], 'r': it['r'], 'l': it['l']}
+
+    all_ov = _load_box_overrides()
+    ov = all_ov.get(str(int(m))) or {}
+    ov_boxes = ov.get('boxes') or {}
+    ov_removed = set(int(x) for x in (ov.get('removed') or []) if str(x).isdigit())
+    ov_ignored_raw = ov.get('ignored_raw') or []
+
+    by_n = {}
+    for b in base.get('boxes', []):
+        n = int(b['n'])
+        if n in ov_removed:
+            continue
+        by_n[n] = dict(b, manual=False)
+
+    for k_str, mb in ov_boxes.items():
+        if not str(k_str).isdigit():
+            continue
+        n = int(k_str)
+        meta = rune_meta.get(n)
+        if not meta:
+            continue
+        by_n[n] = {
+            'n': n,
+            'line': meta['line'],
+            'k': meta['k'],
+            'r': meta['r'],
+            'l': meta['l'],
+            'x': int(mb['x']),
+            'y': int(mb['y']),
+            'w': int(mb['w']),
+            'h': int(mb['h']),
+            'red': bool(mb.get('red', False)),
+            'drop_cap': bool(mb.get('drop_cap', False)),
+            'manual': True,
+        }
+
+    merged_boxes = [by_n[n] for n in sorted(by_n)]
+
+    ignored_set = {tuple(int(v) for v in r[:4]) for r in ov_ignored_raw if isinstance(r, list) and len(r) >= 4}
+    matched_lines = 0
+    new_lines = []
+    for ln in base.get('lines', []):
+        lno = int(ln['line'])
+        exp = int(ln['expected'])
+        rns = line_runes.get(lno) or []
+        present = sum(1 for r in rns if r['n'] in by_n)
+        ln_copy = dict(ln)
+        if 'raw_boxes' in ln_copy:
+            ln_copy['raw_boxes'] = [
+                rb for rb in ln_copy['raw_boxes']
+                if (int(rb['x']), int(rb['y']), int(rb['w']), int(rb['h'])) not in ignored_set
+            ]
+        if present == exp and exp > 0:
+            ln_copy['status'] = 'matched'
+            ln_copy['detected'] = present
+            matched_lines += 1
+        else:
+            ln_copy['status'] = 'unmatched'
+            # Unmatched lines store no assigned boxes, so show the raw component count.
+            raw_n = len(ln_copy.get('raw_boxes') or [])
+            ln_copy['detected'] = present if present else (raw_n if raw_n else int(ln.get('detected') or 0))
+        new_lines.append(ln_copy)
+
+    base['boxes'] = merged_boxes
+    base['lines'] = new_lines
+    base['matched_runes'] = len(merged_boxes)
+    base['matched_lines'] = matched_lines
+    base['overrides_count'] = len(ov_boxes) + len(ov_removed) + len(ignored_set)
+    return base
+
+
+def _apply_box_override(m, payload):
+    """Validate and apply a manual box override for master page m. Writes ONLY RUNE_OVERRIDES_FILE."""
+    lay = _page_layout(int(m))
+    if not lay:
+        raise KeyError(f'Page {m} not found')
+    if not isinstance(payload, dict):
+        raise ValueError('JSON object required')
+    action = str(payload.get('action') or '').strip()
+    all_ov = _load_box_overrides()
+    key = str(int(m))
+    ov = all_ov.get(key) or {'boxes': {}, 'removed': [], 'ignored_raw': []}
+    ov.setdefault('boxes', {})
+    ov.setdefault('removed', [])
+    ov.setdefault('ignored_raw', [])
+
+    def _valid_rect(obj):
+        for fld in ('x', 'y', 'w', 'h'):
+            if fld not in obj or not isinstance(obj[fld], (int, float)):
+                raise ValueError(f'Missing or invalid {fld}')
+        x, y, w, h = int(round(obj['x'])), int(round(obj['y'])), int(round(obj['w'])), int(round(obj['h']))
+        if not (0 <= x < IMAGE_W and 0 <= y < IMAGE_H and 4 <= w <= IMAGE_W and 4 <= h <= IMAGE_H and x + w <= IMAGE_W and y + h <= IMAGE_H):
+            raise ValueError('Box coordinates out of image bounds')
+        return x, y, w, h
+
+    if action == 'set_box':
+        n = payload.get('n')
+        if not isinstance(n, int) or isinstance(n, bool) or not (1 <= n <= lay['runes']):
+            raise ValueError(f"Rune n must be an integer in 1..{lay['runes']}")
+        x, y, w, h = _valid_rect(payload)
+        ov['boxes'][str(n)] = {'x': x, 'y': y, 'w': w, 'h': h}
+        ov['removed'] = [r for r in ov['removed'] if int(r) != n]
+        all_ov[key] = ov
+    elif action == 'remove_box':
+        n = payload.get('n')
+        if not isinstance(n, int) or isinstance(n, bool) or not (1 <= n <= lay['runes']):
+            raise ValueError(f"Rune n must be an integer in 1..{lay['runes']}")
+        ov['boxes'].pop(str(n), None)
+        if n not in ov['removed']:
+            ov['removed'].append(n)
+        all_ov[key] = ov
+    elif action == 'ignore_raw':
+        x, y, w, h = _valid_rect(payload)
+        rect = [x, y, w, h]
+        if rect not in ov['ignored_raw']:
+            ov['ignored_raw'].append(rect)
+        all_ov[key] = ov
+    elif action == 'clear_page':
+        all_ov.pop(key, None)
+    else:
+        raise ValueError(f'Unsupported action: {action!r}')
+
+    _save_box_overrides(all_ov)
+    return _page_boxes(int(m))
 
 
 def _list_cli_runs():
@@ -798,6 +1156,42 @@ class Handler(SimpleHTTPRequestHandler):
             if path == '/api/pages':
                 return self._send_json({'pages': _pages_summary()})
 
+            if path == '/api/images':
+                return self._send_json(_images_list())
+
+            if path.startswith('/api/images/'):
+                name = unquote(path[len('/api/images/'):])
+                half = (qs.get('size') or [''])[0] == 'half'
+                got = _image_bytes(name, half)
+                if not got:
+                    return self._send_json({'error': 'Image not found'}, 404)
+                raw, ctype = got
+                self.send_response(200)
+                self.send_header('Content-Type', ctype)
+                self.send_header('Content-Length', str(len(raw)))
+                self.send_header('Cache-Control', 'max-age=3600')
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if path.startswith('/api/boxes/'):
+                num_str = path[len('/api/boxes/'):].strip('/')
+                if not num_str.isdigit():
+                    return self._send_json({'error': 'Invalid page number'}, 400)
+                boxes = _page_boxes(int(num_str))
+                if not boxes:
+                    return self._send_json({'error': 'Boxes not found for page'}, 404)
+                return self._send_json(boxes)
+
+            if path.startswith('/api/layout/'):
+                num_str = path[len('/api/layout/'):].strip('/')
+                if not num_str.isdigit():
+                    return self._send_json({'error': 'Invalid page number'}, 400)
+                lay = _page_layout(int(num_str))
+                if not lay:
+                    return self._send_json({'error': 'Page not found'}, 404)
+                return self._send_json(lay)
+
             if path.startswith('/api/pages/'):
                 num_str = path[len('/api/pages/'):].strip('/')
                 if not num_str.isdigit():
@@ -856,6 +1250,13 @@ class Handler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         try:
+            if path.startswith('/api/boxes/') and path.endswith('/override'):
+                num_str = path[len('/api/boxes/'):-len('/override')].strip('/')
+                if not num_str.isdigit():
+                    return self._send_json({'error': 'Invalid page number'}, 400)
+                updated = _apply_box_override(int(num_str), self._read_json_body())
+                return self._send_json(updated)
+
             if path == '/api/run':
                 return self._send_json(_run_chain(self._read_json_body()))
 

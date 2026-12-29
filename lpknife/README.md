@@ -368,3 +368,14 @@ python lpknife.py run --pages 16-71 --step "dyad:measure=index_diff,prime_produc
 ```
 
 Some presets are narrowed so they stay under the Workbench sweep cap of 5,000 combinations. Their `cli_full_sweep` field gives the full range for the CLI.
+
+### Rune Select and Page Overlay (Workbench step 1)
+
+Two extra sidebar tabs:
+
+- **07 Rune Select** shows one master page line by line from the transcription. Each rune is clickable (hover shows line:position, page position, Latin, GP index and prime). Select with click, click-drag, Shift-click (extend), Ctrl/Cmd-click (add/remove), line labels, or the typed range box (`L3:5-L4:12`, `L8-L9`, `#17-#20`, comma lists, `P49:` prefix for another master page). The selection is kept when switching pages, so it can span pages, and it is remembered in the browser. The readout gives rune count, runes, Latin, indices, primes, index sum and prime sum (★ if prime) and distinct runes. **Use as input** makes the selection the Chain Builder's input stream (sent as `input_items` to `/api/run`; original separators kept between neighbouring runes, `-` between non-neighbours, `&` at page changes; such runs are not written to the tried log). **Use as key** writes the selection's Latin into the `key` of vigenere/beaufort steps, the `key` of stream steps (setting `source=word`), and the `primer` of autokey steps, or adds a vigenere step if the chain has none of those. Copy buttons export runes, Latin and indices.
+- **08 Page Overlay** stacks 2+ page images as layers on a canvas. Each layer has a page picker (image and master numbers), show/hide, opacity, rotation (any angle, ±90/180 buttons), flip horizontal/vertical, scale, dx/dy in full-resolution pixels (drag the selected layer, numeric inputs, arrow-key nudge), blend mode (normal, multiply, difference, screen) and layer order. Wheel zooms, Shift/right/middle drag pans, and the cursor readout gives each layer's source pixel. Named presets are saved in localStorage and can be exported/imported as JSON. The built-in preset reproduces image 66 shifted dx −762, dy +564 onto image 49 at the same scale.
+
+New endpoints: `/api/layout/<master page>` (line/rune structure), `/api/images` (list), `/api/images/NN.jpg` and `/api/images/NN.jpg?size=half` (half-size copies cached in `/tmp/lpknife_workbench_imgcache` with Pillow when available; otherwise full images are served). Only `NN.jpg` names inside the images folder are served. The folder defaults to `../images/scream314/assets/2014/liber-primus-complete` relative to the repository root; override with `LPKNIFE_IMAGES`.
+
+Page numbers: master 1 = img 01; master m = img m+1 for m ≥ 2 (img 00 is the cover, img 02 the chapter title). Line numbers in Rune Select are the physical `/`-lines of master.txt. On master 67 the nine base-60 lines before the first rune are not counted by LPKnife's `--lines`, so its first rune line is `--lines` 1 but Rune Select L10; that label shows `=1`.

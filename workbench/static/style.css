@@ -901,3 +901,120 @@ textarea { width: 100%; min-height: 160px; font-family: var(--mono); }
   .panel { padding: 12px; }
   .param-grid { grid-template-columns: 1fr; }
 }
+
+/* ---- Step 1: Rune Select ---- */
+.sel-tools { margin: 8px 0; }
+.sel-page-box {
+  margin-top: 12px;
+  padding: 12px 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  user-select: none;
+  overflow-x: auto;
+}
+.sel-line { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; border-bottom: 1px dashed rgba(62, 77, 68, 0.35); }
+.sel-line.norunes { opacity: 0.75; }
+.sel-lineno {
+  flex: 0 0 38px;
+  font: 600 11px var(--mono);
+  color: var(--muted);
+  cursor: pointer;
+  padding-top: 9px;
+}
+.sel-lineno:hover { color: var(--green-bright); }
+.sel-linecount { flex: 0 0 34px; font: 10px var(--mono); color: var(--muted); padding-top: 10px; text-align: right; }
+.sel-linebody { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1px; flex: 1; }
+.sel-rune {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 24px;
+  padding: 2px 3px 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font: 26px/1.15 var(--runic);
+  color: var(--green-bright);
+  cursor: pointer;
+}
+.sel-rune small { font: 9px var(--mono); color: var(--muted); }
+.sel-rune:hover { border-color: var(--line-bright); background: rgba(255, 255, 255, 0.04); }
+.sel-rune.on { background: var(--green-dim); border-color: var(--green-bright); box-shadow: 0 0 6px var(--green-glow); color: #ffffff; }
+.sel-rune.on small { color: var(--green-bright); }
+.sel-mark { font: 20px/1.4 var(--mono); color: var(--muted); padding: 0 4px 10px; }
+.sel-mark.word { color: var(--ink-dim); }
+.sel-mark.clause { color: #d9c27a; }
+.sel-mark.sect { color: #e08a8a; font-size: 15px; }
+.sel-mark.other { color: #9fb7d9; font-size: 15px; }
+.sel-mark.eol { color: var(--line-bright); }
+.sel-read-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.sel-read-val {
+  font: 14px/1.5 var(--mono);
+  color: var(--ink);
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  word-break: break-all;
+  min-height: 30px;
+}
+.sel-read-val.runic { font: 24px/1.4 var(--runic); color: var(--green-bright); }
+.sel-read-val.small { font-size: 11.5px; color: var(--ink-dim); }
+.sel-custom-banner { border-color: var(--green-muted); }
+.muted { color: var(--muted); }
+
+/* ---- Step 1: Page Overlay ---- */
+.ov-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; margin-top: 10px; }
+@media (max-width: 1100px) { .ov-layout { grid-template-columns: 1fr; } }
+.ov-canvas-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#ov-canvas {
+  width: 100%;
+  height: min(78vh, 980px);
+  border: 1px solid var(--line-bright);
+  border-radius: var(--radius);
+  cursor: grab;
+  display: block;
+  outline: none;
+}
+#ov-canvas:focus { border-color: var(--green-muted); }
+.ov-cursor { display: flex; flex-wrap: wrap; gap: 10px; font: 11.5px var(--mono); color: var(--ink-dim); }
+.ov-cursor .ov-cur-sel { color: var(--green-bright); }
+.ov-cursor .ov-cur-out { opacity: 0.55; }
+.ov-side { display: flex; flex-direction: column; gap: 8px; max-height: min(82vh, 1040px); overflow-y: auto; }
+.ov-layer { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 8px; background: var(--panel-2); }
+.ov-layer.selected { border-color: var(--green-bright); }
+.ov-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin-top: 6px; }
+.ov-grid label { font: 11.5px var(--mono); color: var(--ink-dim); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ov-grid label.ov-span { grid-column: 1 / -1; }
+.ov-grid input[type=number] { width: 80px; padding: 3px 5px; font-size: 12px; }
+.ov-grid select { max-width: 170px; padding: 3px 5px; font-size: 12px; }
+.ov-grid input[type=range] { flex: 1; accent-color: var(--green); }
+.ov-presets { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 8px; }
+.sm-file { font-size: 12px; color: var(--ink-dim); display: inline-flex; align-items: center; gap: 4px; }
+.sm-file input { max-width: 190px; font-size: 11px; }
+.sel-lineno small.sel-lpk { display:block; font-size:8.5px; color: var(--green-muted); }
+
+/* Step 2/3 — Image Rune Select, Fix Mode, Overlay Overlapping Runes */
+.s2-toolbar { margin: 10px 0 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: rgba(0, 0, 0, 0.25); }
+.s2-lbl { font-size: 12px; color: var(--muted); }
+.s2-sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
+.s2-fix-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(255, 170, 40, 0.45); }
+.s2-fix-status { font-size: 12px; color: #ffcf70; margin-left: 4px; }
+.warn-btn { background: rgba(255, 145, 0, 0.22) !important; border-color: #ff9800 !important; color: #ffd180 !important; }
+.pill.warn { background: rgba(255, 145, 0, 0.18); border-color: #ff9800; color: #ffd180; }
+.s2-split { display: grid; gap: 12px; align-items: start; }
+.s2-split.mode-split { grid-template-columns: minmax(360px, 1.05fr) minmax(360px, 1fr); }
+.s2-split.mode-image { grid-template-columns: 1fr; }
+.s2-split.mode-image #sel-lines { display: none; }
+.s2-split.mode-text { grid-template-columns: 1fr; }
+.s2-split.mode-text .s2-img-pane { display: none; }
+.s2-img-pane { border: 1px solid var(--border); border-radius: 6px; background: #101414; overflow: hidden; }
+.s2-img-scroll { max-height: 760px; overflow: auto; padding: 6px; text-align: center; }
+#s2-canvas { display: inline-block; cursor: crosshair; user-select: none; box-shadow: 0 0 0 1px rgba(255,255,255,0.1); }
+.s2-hover-bar { padding: 5px 10px; font-family: monospace; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); background: rgba(0, 0, 0, 0.35); }
+.s2-ov-overlap { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.s2-ov-results { margin-top: 8px; font-size: 12px; }
+.s2-ov-str { margin-top: 4px; word-break: break-all; }
+.s2-ov-list { margin-top: 8px; max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; background: rgba(0,0,0,0.22); font-family: monospace; font-size: 11px; }
+.s2-ov-row { display: flex; gap: 6px; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+@media (max-width: 1000px) { .s2-split.mode-split { grid-template-columns: 1fr; } }
