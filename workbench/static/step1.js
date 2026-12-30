@@ -487,8 +487,18 @@ const OV_STORE = 'lpknife_overlay_presets_v1';
 const OV_STATE_STORE = 'lpknife_overlay_current_v1';
 const OV_BLENDS = [['normal', 'source-over'], ['multiply', 'multiply'], ['difference', 'difference'], ['screen', 'screen']];
 
+const OV_TINT_MODES = ['none', 'ink', 'multiply'];
+const OV_TINT_PALETTE = ['#c0392b', '#2471a3', '#1e8449', '#d68910', '#7d3c98', '#148f77', '#c0396b', '#1a5276'];
+
 function ovLayer(image, extra = {}) {
-  return { image, visible: true, opacity: 1, rotation: 0, flipH: false, flipV: false, scale: 1, dx: 0, dy: 0, blend: 'normal', ...extra };
+  return { image, visible: true, opacity: 1, rotation: 0, flipH: false, flipV: false, scale: 1, dx: 0, dy: 0, blend: 'normal', tint: '', tintMode: 'none', label: '', ...extra };
+}
+
+function ovEmptyFigure() {
+  return {
+    title: '', subtitle: '', showTitle: true, showLegend: false, legendTitle: 'Layers',
+    showGuides: true, showMarkers: true, guides: [], markers: [],
+  };
 }
 
 const OV_BUILTIN = [
@@ -517,6 +527,8 @@ const ov = {
   cursor: null,    // {sx, sy} canvas CSS px
   presets: [],
   canvas: null,
+  figure: ovEmptyFigure(),
+  tintCache: {},
 };
 
 function ovLoadPresets() {
@@ -528,7 +540,7 @@ function ovSavePresets() {
 }
 function ovSaveCurrent() {
   try {
-    localStorage.setItem(OV_STATE_STORE, JSON.stringify({ layers: ov.layers, selected: ov.selected, half: ov.half, background: ov.background }));
+    localStorage.setItem(OV_STATE_STORE, JSON.stringify({ layers: ov.layers, selected: ov.selected, half: ov.half, background: ov.background, figure: ov.figure }));
   } catch (e) { /* ignore */ }
 }
 function ovLoadCurrent() {
@@ -539,6 +551,7 @@ function ovLoadCurrent() {
       ov.selected = Math.min(Math.max(0, s.selected | 0), ov.layers.length - 1);
       if (typeof s.half === 'boolean') ov.half = s.half;
       if (s.background) ov.background = s.background;
+      if (s.figure) ov.figure = ovSanitizeFigure(s.figure);
     }
   } catch (e) { /* ignore */ }
 }
@@ -546,8 +559,54 @@ ovLoadPresets();
 ovLoadCurrent();
 
 function ovNum(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }
+function ovHex(v, fallback = '') {
+  const s = String(v || '').trim();
+  const m = s.match(/^#?([0-9a-fA-F]{6})$/);
+  return m ? ('#' + m[1].toLowerCase()) : fallback;
+}
+function ovSanitizeGuide(g) {
+  g = g || {};
+  return {
+    axis: g.axis === 'v' ? 'v' : 'h',
+    pos: ovNum(g.pos, 0),
+    label: String(g.label || '').slice(0, 40),
+    color: ovHex(g.color, '#3d6cb3'),
+    width: Math.min(20, Math.max(0.5, ovNum(g.width, 2))),
+  };
+}
+function ovSanitizeMarker(m) {
+  m = m || {};
+  return {
+    x: ovNum(m.x, 0),
+    y: ovNum(m.y, 0),
+    color: ovHex(m.color, '#c0392b'),
+    label: String(m.label || '').slice(0, 80),
+    labelDx: ovNum(m.labelDx, 36),
+    labelDy: ovNum(m.labelDy, -28),
+    r: Math.min(80, Math.max(2, ovNum(m.r, 10))),
+  };
+}
+function ovSanitizeFigure(f) {
+  const base = ovEmptyFigure();
+  if (!f || typeof f !== 'object') return base;
+  return {
+    title: String(f.title || '').slice(0, 160),
+    subtitle: String(f.subtitle || '').slice(0, 240),
+    showTitle: f.showTitle !== false,
+    showLegend: !!f.showLegend,
+    legendTitle: String(f.legendTitle || 'Layers').slice(0, 80),
+    showGuides: f.showGuides !== false,
+    showMarkers: f.showMarkers !== false,
+    guides: Array.isArray(f.guides) ? f.guides.slice(0, 80).map(ovSanitizeGuide) : [],
+    markers: Array.isArray(f.markers) ? f.markers.slice(0, 200).map(ovSanitizeMarker) : [],
+  };
+}
 function ovSanitizeLayer(l) {
+  l = l || {};
   const blend = OV_BLENDS.some(b => b[0] === l.blend) ? l.blend : 'normal';
+  const tint = ovHex(l.tint, '');
+  let tintMode = OV_TINT_MODES.includes(l.tintMode) ? l.tintMode : 'none';
+  if (tintMode !== 'none' && !tint) tintMode = 'none';
   return {
     image: Math.min(74, Math.max(0, Math.round(ovNum(l.image, 0)))),
     visible: l.visible !== false,
@@ -559,6 +618,9 @@ function ovSanitizeLayer(l) {
     dx: ovNum(l.dx, 0),
     dy: ovNum(l.dy, 0),
     blend,
+    tint,
+    tintMode,
+    label: String(l.label || '').slice(0, 80),
   };
 }
 
@@ -656,7 +718,9 @@ function ovDraw() {
     g.globalAlpha = l.opacity;
     g.globalCompositeOperation = (OV_BLENDS.find(b => b[0] === l.blend) || OV_BLENDS[0])[1];
     if (img.complete && img.naturalWidth) {
-      g.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, IMG_W, IMG_H);
+      const src = (typeof ovLayerDrawSource === 'function') ? ovLayerDrawSource(l, img, ovImgKey(l.image)) : img;
+      const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+      g.drawImage(src, 0, 0, sw, sh, 0, 0, IMG_W, IMG_H);
     }
     g.restore();
     if (idx === ov.selected && l.visible) {
@@ -813,6 +877,9 @@ function renderOvLayers() {
       <div class="ov-grid">
         <label>Page <select class="ov-image">${imgs.map(im => `<option value="${im.image}" ${im.image === l.image ? 'selected' : ''}>${esc(ovImageLabel(im.image))}</option>`).join('')}</select></label>
         <label>Blend <select class="ov-blend">${OV_BLENDS.map(b => `<option value="${b[0]}" ${l.blend === b[0] ? 'selected' : ''}>${b[0]}</option>`).join('')}</select></label>
+        <label>Tint <input type="color" class="ov-tint" value="${l.tint || OV_TINT_PALETTE[i % OV_TINT_PALETTE.length]}" ${l.tintMode === 'none' ? '' : ''}></label>
+        <label>Tint mode <select class="ov-tintmode">${OV_TINT_MODES.map(m => `<option value="${m}" ${l.tintMode === m ? 'selected' : ''}>${m === 'none' ? 'original' : m}</option>`).join('')}</select></label>
+        <label class="ov-span">Legend label <input type="text" class="ov-label" maxlength="80" value="${esc(l.label || '')}" placeholder="optional, shown in the legend"></label>
         <label class="ov-span">Opacity <input type="range" class="ov-opacity" min="0" max="1" step="0.01" value="${l.opacity}"> <span class="ov-op-val">${Math.round(l.opacity * 100)}%</span></label>
         <label class="ov-span">Rotation° <input type="number" class="ov-rot" step="0.1" value="${l.rotation}">
           <span class="row" style="gap:3px;display:inline-flex">
@@ -839,6 +906,18 @@ function renderOvLayers() {
     card.querySelector('.ov-visible').onchange = (e) => { l.visible = e.target.checked; upd(); };
     card.querySelector('.ov-image').onchange = (e) => { l.image = Number(e.target.value); upd(); };
     card.querySelector('.ov-blend').onchange = (e) => { l.blend = e.target.value; upd(); };
+    card.querySelector('.ov-tintmode').onchange = (e) => {
+      l.tintMode = e.target.value;
+      if (l.tintMode !== 'none' && !l.tint) l.tint = card.querySelector('.ov-tint').value;
+      upd();
+    };
+    card.querySelector('.ov-tint').oninput = (e) => {
+      l.tint = e.target.value;
+      if (l.tintMode === 'none') l.tintMode = 'ink';
+      card.querySelector('.ov-tintmode').value = l.tintMode;
+      upd();
+    };
+    card.querySelector('.ov-label').onchange = (e) => { l.label = e.target.value.slice(0, 80); upd(); };
     card.querySelector('.ov-opacity').oninput = (e) => { l.opacity = Number(e.target.value); card.querySelector('.ov-op-val').textContent = Math.round(l.opacity * 100) + '%'; upd(); };
     card.querySelector('.ov-rot').onchange = (e) => { l.rotation = ovNum(e.target.value, 0); upd(); };
     card.querySelectorAll('.ov-rot-btn').forEach(b => b.onclick = () => { l.rotation = ((l.rotation + Number(b.dataset.d) + 540) % 360) - 180; renderOvLayers(); upd(); });
@@ -949,14 +1028,17 @@ function renderOvPresetList() {
   s.innerHTML = ovAllPresets().map((p, i) => `<option value="${i}">${esc(p.name)}${p.builtin ? ' (built-in)' : ''}</option>`).join('');
 }
 function ovCurrentPreset(name) {
-  return { name, layers: ov.layers.map(l => ({ ...l })), saved_at: new Date().toISOString(), coordinates: 'full-resolution source pixels (2400x3600)' };
+  return { name, layers: ov.layers.map(l => ({ ...l })), figure: ovSanitizeFigure(ov.figure), background: ov.background, saved_at: new Date().toISOString(), coordinates: 'full-resolution source pixels (2400x3600)' };
 }
 function ovApplyPreset(p) {
   if (!p || !Array.isArray(p.layers) || !p.layers.length) throw new Error('preset has no layers');
   ov.layers = p.layers.map(ovSanitizeLayer);
   ov.selected = ov.layers.length - 1;
+  ov.figure = ovSanitizeFigure(p.figure);
+  if (p.background) ov.background = p.background;
   ovSaveCurrent();
   renderOvLayers();
+  if (typeof ovExportRefreshFigure === 'function') ovExportRefreshFigure();
   ovFit();
 }
 function ovPresetLoad() {
@@ -980,7 +1062,7 @@ function ovPresetSave() {
   toast(`Preset "${name}" saved.`, 'ok');
 }
 function ovPresetExport() {
-  const data = { format: 'lpknife-overlay-presets', version: 1, current: ovCurrentPreset('current'), presets: ov.presets };
+  const data = { format: 'lpknife-overlay-presets', version: 2, current: ovCurrentPreset('current'), presets: ov.presets };
   downloadBlob(JSON.stringify(data, null, 2), 'lpknife_overlay_presets.json', 'application/json');
 }
 function ovPresetImport(e) {
@@ -999,7 +1081,7 @@ function ovPresetImport(e) {
       for (const p of list) {
         if (!p || !Array.isArray(p.layers)) continue;
         const name = String(p.name || 'imported');
-        const clean = { name, layers: p.layers.map(ovSanitizeLayer) };
+        const clean = { name, layers: p.layers.map(ovSanitizeLayer), figure: ovSanitizeFigure(p.figure), background: p.background || 'white' };
         const k = ov.presets.findIndex(x => x.name === name);
         if (k >= 0) ov.presets[k] = clean; else ov.presets.push(clean);
         added++;

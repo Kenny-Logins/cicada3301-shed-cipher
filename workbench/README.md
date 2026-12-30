@@ -84,3 +84,23 @@ Page numbering: master = image − 1 and LP2 page = image − 17 (so LP2 page = 
 In **08 Page Overlay**, choose **Select: Box / Click** or **Select: Lasso**, then choose an active layer or **All visible layers**. Click a rune, drag a rectangle, or draw a lasso. Shift and **Add mode** add runes; Ctrl/Cmd toggles them. **Pan view** moves the view, and **Move layer** restores the original layer dragging. On a touch screen, two fingers pan and zoom.
 
 The **Overlay selection** panel below the canvas has typed ranges and a readout for each layer, plus interleaved-overlap, A-then-B and B-then-A combined views. Each view can be used as input or key, copied, sent to Rune Select, or cleared. Clicking a pair in **Find overlaps** selects that pair.
+
+## Page Overlay image export
+
+**08 Page Overlay** can export the overlay you built as a PNG. Overlay viewing and export are not decryption, so the solved-page guard does not apply.
+
+1. Add layers, set each page, tint, opacity, blend, scale, rotation, flips and `dx`/`dy`.
+2. Optionally set a per-layer **Tint** (`ink` colours the dark strokes and drops the paper; `multiply` tints the whole page) and a legend label.
+3. Optionally fill **Title** / **Subtitle** and turn on **Show legend**.
+4. Optionally open **Optional extras** to add generic horizontal or vertical guide lines and labelled markers. A staff-style five-line preset is nested there and is never added unless you choose it.
+5. Click **Export image**. The dialog shows a preview of the file that will be saved.
+6. Choose scale (`0.5×`, `1×` full resolution, `2×`, or custom), crop (**Content** or **Full canvas**), background (white, match overlay, gray, black, transparent, or custom), and toggles for title, legend, selections, guides and markers.
+7. Click **Download PNG**. The default filename lists the visible image numbers, for example `lpknife_overlay_img24-40-50.png`.
+
+The export is drawn from the full-resolution page images, not from a screenshot of the viewport, and it keeps the on-screen layer order, tints, opacity, transforms, selections and any extras you added. Half-size viewing does not reduce export resolution. If the output would exceed this browser's canvas limit, the Workbench clamps the size and says so. Missing or slow images stop the export with a clear message.
+
+**Save current** / **Export JSON** store layers, tints, offsets, title, legend, guides and markers, so the same figure can be reloaded later. `POST /api/overlay/plan` sanitises overlay JSON and returns the default filename plus a canvas-size plan.
+
+```bash
+python3 workbench/test_overlay_export.py
+```

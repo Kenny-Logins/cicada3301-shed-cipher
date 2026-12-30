@@ -1051,3 +1051,38 @@ textarea { width: 100%; min-height: 160px; font-family: var(--mono); }
   .s2-ov-row[data-ovs-pair] { padding: 8px 0; flex-wrap: wrap; }
   .ov-side { max-height: none; }
 }
+
+/* ---- Page Overlay figure extras and image export ---- */
+.ov-figure { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ov-figure label { font: 11.5px var(--mono); color: var(--ink-dim); display: flex; flex-direction: column; gap: 3px; }
+.ov-figure input[type=text] { padding: 5px 7px; font-size: 13px; }
+.ov-extras, .ov-staff-preset { margin-top: 6px; }
+.ov-extras summary, .ov-staff-preset summary { cursor: pointer; color: var(--ink-dim); }
+.ov-extra-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 6px; }
+.ov-extra-row input[type=number] { width: 72px; }
+.ov-extra-row input[type=text] { flex: 1; min-width: 80px; }
+.ovx-modal {
+  position: fixed; inset: 0; z-index: 80;
+  background: rgba(0,0,0,0.62);
+  display: flex; align-items: stretch; justify-content: center;
+  padding: 16px; overflow: auto;
+}
+.ovx-dialog {
+  background: var(--panel); border: 1px solid var(--line-bright); border-radius: 12px;
+  width: min(1100px, 100%); margin: auto; padding: 16px; max-height: calc(100vh - 32px); overflow: auto;
+}
+.ovx-body { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(240px, 0.8fr); gap: 14px; }
+.ovx-preview-wrap { background: #111; border: 1px solid var(--line); border-radius: 8px; padding: 8px; overflow: auto; min-height: 220px; }
+#ovx-preview { display: block; max-width: 100%; height: auto; background: repeating-conic-gradient(#ddd 0% 25%, #fff 0% 50%) 50% / 16px 16px; }
+.ovx-opts { display: flex; flex-direction: column; gap: 8px; }
+.ovx-opts label { font: 12px var(--mono); color: var(--ink-dim); display: flex; flex-direction: column; gap: 4px; }
+.ovx-opts label.check-inline { flex-direction: row; align-items: center; }
+.ovx-warn, .ovx-status { font: 12px/1.4 var(--mono); color: var(--ink-dim); margin: 0; }
+button.primary, .sm.primary { background: var(--green); color: #06210f; border-color: var(--green-bright); font-weight: 700; }
+@media (max-width: 800px) {
+  .ovx-body { grid-template-columns: 1fr; }
+  .ovx-modal { padding: 8px; }
+  .ovx-dialog { padding: 12px; }
+  .ovx-opts button, .ovx-opts select, .ovx-opts input, #ov-export-img { min-height: 40px; }
+  .ov-figure input[type=text], .ov-extra-row input, .ov-extra-row select, .ov-extra-row button { min-height: 36px; }
+}
