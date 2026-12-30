@@ -1,6 +1,6 @@
 import argparse, json, os, sys
 from .core import STEPS, load_all
-from .data import ROOT, select_pages, status, load_unit
+from .data import ROOT, select_pages, status, load_unit, no_pages_message
 from .score import METRICS, MAGICS
 from . import engine
 from .tried import TriedLog, VERDICTS
@@ -22,7 +22,7 @@ def load_preset(name):
     sys.exit(f'preset {name!r} not found; see: lpknife.py list presets')
 
 
-def listing(what, name):
+def listing(what, name, include_solved=False):
     load_all()
     if what == 'presets':
         for f in sorted(os.listdir(os.path.join(ROOT, 'presets'))):
@@ -43,9 +43,14 @@ def listing(what, name):
               'low_entropy; magic = file signatures at any position (longer signatures weigh more).')
         print('File signatures: ' + ', '.join(n for n, _ in MAGICS))
     elif what == 'pages':
-        for n in select_pages(name or 'all'):
-            v, _ = load_unit([n])
-            print(f'{n:3d}  {status(n):8s} {len(v):4d} runes' + (f'  (LP2 image {n - 16})' if n >= 16 else ''))
+        nums = select_pages(name or 'all', include_solved=include_solved)
+        for n in nums:
+            # Counts only; solved pages still require the opt-in.
+            v, _ = load_unit([n], include_solved=include_solved)
+            image = 1 if n == 1 else n + 1
+            print(f'{n:3d}  {status(n):8s} {len(v):4d} runes  (image {image:02d})' + (f'  (LP2 page {n - 16})' if n >= 16 else ''))
+        if not nums:
+            print(no_pages_message(name), file=sys.stderr)
 
 
 def handle_log(a):
@@ -111,6 +116,8 @@ def main(argv=None):
     r = sub.add_parser('run', help='run a preset and/or a chain of --step')
     r.add_argument('--preset')
     r.add_argument('--pages', help='37 | 16-71 | 17,29,37 | all | solved | unsolved | primes | unsolved&primes | lp2:21 | !5')
+    r.add_argument('--include-solved', action='store_true',
+                   help='also run on already-solved master pages (1-15, 72, 73); excluded by default')
     r.add_argument('--concat', action='store_true', default=None, help='join the pages into one stream')
     r.add_argument('--runes', help='rune slice start:end'); r.add_argument('--lines'); r.add_argument('--section')
     r.add_argument('--step', action='append', help='name:param=value;param=0..28  (repeat, in order)')
@@ -138,6 +145,7 @@ def main(argv=None):
     l = sub.add_parser('list', help='list steps | transforms | readings | scorers | presets | pages')
     l.add_argument('what', choices=('steps', 'transforms', 'readings', 'scorers', 'presets', 'pages'))
     l.add_argument('name', nargs='?')
+    l.add_argument('--include-solved', action='store_true', help='include already-solved pages when listing pages')
 
     lg = sub.add_parser('log', help='inspect, tag, or export the persistent tried-methods log')
     lg.add_argument('--tried-log', help='path to tried_log.json')
@@ -161,25 +169,28 @@ def main(argv=None):
     ui.add_argument('--host', default=os.getenv('LP_BIND', '127.0.0.1'))
     ui.add_argument('--port', type=int, default=int(os.getenv('LP_PORT', '3301')))
 
-    sub.add_parser('wizard', help='interactive menu')
+    wz = sub.add_parser('wizard', help='interactive menu')
+    wz.add_argument('--include-solved', action='store_true', help='include already-solved pages in this wizard session')
     sub.add_parser('selftest', help='validate on solved pages')
     p = sub.add_parser('replay', help='recompute a logged result'); p.add_argument('rundir'); p.add_argument('id', type=int)
+    p.add_argument('--include-solved', action='store_true', help='allow replaying a result on already-solved pages')
     a = ap.parse_args(argv)
     try:
         if a.cmd == 'list':
-            listing(a.what, a.name)
+            listing(a.what, a.name, a.include_solved)
         elif a.cmd == 'log':
             handle_log(a)
         elif a.cmd == 'ui':
             handle_ui(a)
         elif a.cmd == 'wizard':
             from . import wizard
-            wizard.run()
+            wizard.run(include_solved=a.include_solved)
         elif a.cmd == 'selftest':
             from . import selftest
             sys.exit(0 if selftest.run() else 1)
         elif a.cmd == 'replay':
-            engine.replay(a.rundir, a.id)
+            if engine.replay(a.rundir, a.id, include_solved=a.include_solved) is None:
+                sys.exit(1)
         else:
             cfg = load_preset(a.preset) if a.preset else {}
             for k in ('pages', 'concat', 'runes', 'lines', 'section', 'name', 'controls', 'seed', 'rank', 'top', 'log',
@@ -200,7 +211,11 @@ def main(argv=None):
                 cfg['sweep'] = s
             if not cfg:
                 sys.exit('give --preset and/or --step (or use: lpknife.py wizard)')
-            engine.run(cfg, yes=a.yes, dry=a.dry_run)
+            # The opt-in applies to this invocation only; presets and saved configs cannot enable it.
+            cfg['include_solved'] = bool(a.include_solved)
+            res = engine.run(cfg, yes=a.yes, dry=a.dry_run)
+            if res and res.get('excluded_solved') and res.get('dir') is None:
+                sys.exit(1)
     except (ValueError, FileNotFoundError, KeyError) as e:
         sys.exit(f'error: {e}')
     except (KeyboardInterrupt, EOFError):

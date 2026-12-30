@@ -2,7 +2,9 @@
 """Download the 75 Liber Primus page images (00.jpg-74.jpg) the Workbench needs.
 
 Source: the public scream314/cicada3301 archive on GitHub (same files the Workbench was built on).
-Saved to <repo>/images/liber-primus-complete/ (gitignored). Each file is checked against
+Saved to <repo>/images/liber-primus-complete/ (gitignored).
+The Workbench uses the first existing folder: LPKNIFE_IMAGES,
+<repo>/../images/scream314/assets/2014/liber-primus-complete, then <repo>/images/liber-primus-complete/. Each file is checked against
 data/lp_images_sha256.json. Run:  python workbench/fetch_images.py  [--dest DIR]
 """
 import argparse, hashlib, json, sys, urllib.request

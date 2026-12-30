@@ -8,7 +8,8 @@ from .tried import TriedLog, canonical_recipe, recipe_hash
 
 DEFAULTS = dict(name='run', pages='37', concat=False, runes=None, lines=None, section=None, controls=0, seed=3301,
                 rank='quad', top=10, log='all', max_log_mb=200, min_word=4, confirm_above=20000, workers=1,
-                sweep=None, out=None, letters=None, skip_tried=False, log_tried=True, tried_log=None)
+                sweep=None, out=None, letters=None, skip_tried=False, log_tried=True, tried_log=None,
+                include_solved=False)
 
 
 def normalise(cfg):
@@ -23,15 +24,30 @@ def normalise(cfg):
     return c
 
 
-def units(c):
-    if '+' in str(c['pages']):
-        groups = data.ordered_groups(c['pages'])          # '61+29,37' = pages joined in the order written
+def select_groups(spec, concat=False, include_solved=False):
+    # Shared page selection for the CLI, wizard and Workbench -> (groups, excluded solved pages).
+    if '+' in str(spec):
+        groups = data.ordered_groups(spec, include_solved=True)   # '61+29,37' = pages joined in the order written
     else:
-        nums = data.select_pages(c['pages'])
-        groups = [nums] if c['concat'] else [[n] for n in nums]
+        nums = data.select_pages(spec, include_solved=True)
+        groups = [nums] if concat else [[n] for n in nums]
+    out, excluded = [], set()
+    for g in groups:
+        kept, ex = data.filter_solved(g, include_solved)
+        excluded.update(ex)
+        if kept:
+            out.append(kept)
+    return out, sorted(excluded)
+
+
+def units(c):
+    include = c.get('include_solved') is True
+    groups, excluded = select_groups(c['pages'], c['concat'], include)
+    if excluded:
+        print(data.solved_notice(excluded), file=sys.stderr, flush=True)
     out = []
     for g in groups:
-        vals, seps = data.load_unit(g, c['runes'], c['lines'], c['section'])
+        vals, seps = data.load_unit(g, c['runes'], c['lines'], c['section'], include_solved=include)
         if vals:
             label = str(g[0]) if len(g) == 1 else ('+'.join(map(str, g)) if len(g) <= 6 else f'{g[0]}-{g[-1]} ({len(g)} pages joined)')
             out.append(dict(pages=g, label=label, vals=vals, seps=seps))
@@ -147,6 +163,12 @@ def run(cfg, yes=False, dry=False, quiet=False):
     load_all()
     c = normalise(cfg)
     us = units(c)
+    if not us:
+        _, excluded = select_groups(c['pages'], c['concat'], c.get('include_solved') is True)
+        if excluded:
+            print(data.no_pages_message(c['pages']), file=sys.stderr, flush=True)
+            return dict(dir=None, n=0, skipped_dead=0, tops={m: [] for m in METRICS}, errors={},
+                        excluded_solved=excluded)
     for p in c['pipelines']:
         compile_steps(p['steps'])
     est = estimate(c, us)
@@ -339,7 +361,7 @@ def run_sweep(c, us, outdir, quiet):
     return dict(dir=outdir, n=rid, errors=errors)
 
 
-def replay(rundir, rid):
+def replay(rundir, rid, include_solved=False):
     """Recompute one logged result from its parameters and check the bytes match."""
     load_all()
     c = json.load(open(os.path.join(rundir, 'config.json')))
@@ -356,9 +378,15 @@ def replay(rundir, rid):
             rec = next((r for r in rows if r['id'] == rid), rec)
     if rec is None:
         sys.exit(f'id {rid} not found in {rundir}')
+    # A previous run's opt-in is not reused: replay needs its own explicit opt-in.
+    _, excluded = data.filter_solved(rec['pages'], include_solved)
+    if excluded:
+        print(data.solved_notice(excluded), file=sys.stderr, flush=True)
+        print(f'Replay #{rid} not run because this recorded result includes solved page(s).', file=sys.stderr, flush=True)
+        return None
     if 'sweep' in rec:
         print(json.dumps(rec, indent=1, ensure_ascii=False)); return rec
-    vals, seps = data.load_unit(rec['pages'], c['runes'], c['lines'], c['section'])
+    vals, seps = data.load_unit(rec['pages'], c['runes'], c['lines'], c['section'], include_solved=include_solved)
     start = Stream('num', vals, mod=29, seps=seps, tag='rune', page=rec['pages'][0])
     specs = [dict(s) for s in rec['steps']]
     for _, out in execute(compile_steps(specs), start):

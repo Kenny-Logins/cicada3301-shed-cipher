@@ -35,7 +35,7 @@ docker compose -f workbench/compose.yaml up -d
 - **Bundled Liber Primus Runes (Zero Placeholder Boxes):** Bundles **Noto Sans Runic** (`workbench/static/fonts/NotoSansRunic-Regular.ttf`, SIL Open Font License 1.1) served via `@font-face`, verified with `fontTools` to cover all 29/29 Gematria Primus runes. Applied across the rune ticker, side-by-side rune tiles, Page Explorer, frequency chart, and Gematria Primus reference/calculator.
 - **Visual Module Chain Builder:** Searchable, category-grouped palette of all 66+ LPKnife modules. Drag modules onto the visual chain rail (or tap `+` on phone/touch), drag stages to reorder (with `↑`/`↓` mobile buttons), inspect visual flow connectors, edit parameters inline, toggle/duplicate/remove stages, and view live per-stage output previews on single-combo runs.
 - **Categorized Preset Library:**
-  - **Known Solves:** 7 verified Liber Primus solved-page recipes (Page 1 Atbash, Pages 2–3 DIVINITY, Page 4 Plain, Pages 5–8 Atbash+Shift 3, Pages 13–14 FIRFUMFERENFE, Page 72 / LP2 p56 An End Totient, Page 73 Parable).
+  - **Known Solves:** 7 verified Liber Primus solved-page recipes (Page 1 Atbash, Pages 2–3 DIVINITY, Page 4 Plain, Pages 5–8 Atbash+Shift 3, Pages 13–14 FIRFUMFERENFE, Page 72 / LP2 page 56 An End Totient, Page 73 Parable).
   - **Theoretical:** Page 65 Scale-757 Mask Lead A (`-5.1246`), 96-combo Mask Sweep (`757/721/2228/3301`), Word-Unit Scale-757 + Totient, plus all `lpknife/presets/*.json`.
   - **Tried-Log Leads:** Live leads from `lpknife/tried_log.json`.
   - **User Saved:** Persisted server-side in `lpknife/user_presets.json` (separate from `tried_log.json`) with Save, Rename, Delete, Export JSON, and Import JSON.
@@ -45,6 +45,12 @@ docker compose -f workbench/compose.yaml up -d
 ## Font Attribution & License
 
 - **Noto Sans Runic** (`workbench/static/fonts/NotoSansRunic-Regular.ttf`) is licensed under the **SIL Open Font License 1.1** (see `workbench/static/fonts/OFL.txt`). Copyright © Google Noto Fonts contributors.
+
+## Solved pages and skipped recipes
+
+Solved master pages (1–15, 72 and 73) are excluded by default from chain runs and custom Rune Select input. The results show which pages were excluded. Check **Include solved pages** (off by default) to include them; this corresponds to the CLI flag `--include-solved`. Known Solves presets therefore need this checkbox. A solved page can still be used as a key, and the Page Explorer can still display it.
+
+**Skip tried (dead)** is off by default in both the Workbench and the CLI; enable it to skip recipes logged as dead. The Workbench uses the shared engine to select, guard and load pages, and keeps its own execution loop for custom selections, per-step traces and interactive results.
 
 ## Local security
 
@@ -58,7 +64,7 @@ The preset library has a **Comprehensive Analysis** tab. It holds `lpknife/prese
 
 - **07 Rune Select**: click, drag, Shift-click, Ctrl/Cmd-click or type ranges (`L3:5-L4:12`, `L8-L9`, `#17`, `P49:` prefix) to pick runes from the transcription, across pages. Live readout of counts, Latin, indices, primes and sums. **Use as input** / **Use as key** send the selection to the Chain Builder; copy buttons for runes, Latin and indices.
 - **08 Page Overlay**: layer view of 2+ page images with opacity, rotation, flips, scale, dx/dy (drag or type, full-resolution pixels), blend modes, order, zoom/pan, per-layer cursor coordinates, and saved/exported JSON presets. Built-in preset: image 66 shifted (−762, +564) onto image 49.
-- Endpoints: `/api/layout/<master>`, `/api/images`, `/api/images/NN.jpg[?size=half]`. Images folder: `LPKNIFE_IMAGES` or `../images/scream314/assets/2014/liber-primus-complete`.
+- Endpoints: `/api/layout/<master>`, `/api/images`, `/api/images/NN.jpg[?size=half]`. The Workbench uses the first existing image folder in this order: `LPKNIFE_IMAGES`, `../images/scream314/assets/2014/liber-primus-complete` (relative to the repository root), then `<repo>/images/liber-primus-complete/`. If none exists, it downloads the images into `<repo>/images/liber-primus-complete/` (gitignored).
 
 
 ## Image Rune Selection, Fix Mode & Overlapping Runes (Steps 2–3)
@@ -69,7 +75,9 @@ The preset library has a **Comprehensive Analysis** tab. It holds `lpknife/prese
 - **08 Page Overlay — Overlapping Runes:** Pick any two rune-bearing layers, choose *Centre inside box* or *Any box intersect*, and click **Find overlaps** to list overlapping rune pairs under the active layer transforms, highlight them on the canvas, and send either or both sets straight to Rune Select.
 
 ## Page images
-The 75 page images (00.jpg–74.jpg) are not stored in this repo. On first start, the Workbench downloads them once (about 50 MB) from the public scream314/cicada3301 archive into `images/liber-primus-complete/` (gitignored) and checks each file's SHA-256. To fetch manually: `python workbench/fetch_images.py`. To use your own copy, set `LPKNIFE_IMAGES=/path/to/folder`.
+The 75 page images (00.jpg–74.jpg) are not stored in this repo. On first start, the Workbench downloads them once (about 50 MB) from the public scream314/cicada3301 archive into `images/liber-primus-complete/` (gitignored) and checks each file's SHA-256. To fetch manually: `python workbench/fetch_images.py`. To use your own copy, set `LPKNIFE_IMAGES=/path/to/folder`. The Workbench uses the first existing image folder in this order: `LPKNIFE_IMAGES`, `../images/scream314/assets/2014/liber-primus-complete` (relative to the repository root), then `<repo>/images/liber-primus-complete/`. If none exists, it downloads the images into `<repo>/images/liber-primus-complete/` (gitignored).
+
+Page numbering: master = image − 1 and LP2 page = image − 17 (so LP2 page = master − 16), where image is the number of the full scan NN.jpg. For example, image 38.jpg is master 37 and LP2 page 21. Master 1 is the exception: its text is printed on image 01.jpg (00.jpg is the cover and 02.jpg is the chapter title).
 
 ## Page Overlay rune selection
 

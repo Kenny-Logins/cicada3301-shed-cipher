@@ -36,12 +36,39 @@ def step(name, group, accepts=('num',), params=None, fan=False):
     def deco(fn):
         if 'step' in (params or {}):
             raise ValueError(f'step {name}: "step" is a reserved parameter name')
+        if name in STEPS:
+            old = STEPS[name]
+            raise ValueError(
+                f"ERROR: duplicate step name {name!r}: {fn.__module__} tried to register it, "
+                f"but it is already registered by {old.fn.__module__}. "
+                f"The original step was kept; rename the new step.")
         STEPS[name] = StepDef(name, group, fn, params or {}, tuple(accepts), (fn.__doc__ or '').strip(), fan)
         return fn
     return deco
 
 
 _loaded = False
+_PLUGINS = {}
+
+
+def load_plugin(name):
+    """Load plugins/<name>.py once; helper imports and tests reuse the same module."""
+    stem = name[:-3] if name.endswith('.py') else name
+    if stem in _PLUGINS:
+        return _PLUGINS[stem]
+    path = os.path.join(ROOT, 'plugins', stem + '.py')
+    modname = 'lpk_plugin_' + stem
+    spec = importlib.util.spec_from_file_location(modname, path)
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        # Remove steps that this failed plugin registered before the error.
+        for n in [n for n, sd in STEPS.items() if sd.fn.__module__ == modname]:
+            del STEPS[n]
+        raise
+    _PLUGINS[stem] = mod
+    return mod
 
 
 def load_all():
@@ -55,8 +82,7 @@ def load_all():
     if os.path.isdir(pdir):
         for f in sorted(os.listdir(pdir)):
             if f.endswith('.py') and not f.startswith('_'):
-                spec = importlib.util.spec_from_file_location('lpk_plugin_' + f[:-3], os.path.join(pdir, f))
-                spec.loader.exec_module(importlib.util.module_from_spec(spec))
+                load_plugin(f)
     _loaded = True
 
 

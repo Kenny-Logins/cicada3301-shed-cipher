@@ -27,16 +27,8 @@ from fractions import Fraction
 from lpk.core import step, Stream
 from lpk.data import PRIME_VALUES
 
-try:
-    from scale_degrees import parse_scale          # when loaded as a plugin file
-except ImportError:                                 # pragma: no cover
-    parse_scale = None
-if parse_scale is None:
-    import importlib.util, os
-    _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scale_degrees.py')
-    _spec = importlib.util.spec_from_file_location('lpk_scale_degrees_helper', _p)
-    _m = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_m)
-    parse_scale = _m.parse_scale
+from lpk.core import load_plugin
+parse_scale = load_plugin('scale_degrees').parse_scale
 
 
 def _runes(s):

@@ -5,9 +5,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lpk.core import load_all, Stream, compile_steps, execute
 load_all()
 from lpk.core import STEPS
-import importlib.util
-spec = importlib.util.spec_from_file_location('sd', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plugins', 'scale_degrees.py'))
-sd = importlib.util.module_from_spec(spec); spec.loader.exec_module(sd)
+from lpk.core import load_plugin
+sd = load_plugin('scale_degrees')
 
 passed = failed = 0
 def check(name, cond, detail=''):

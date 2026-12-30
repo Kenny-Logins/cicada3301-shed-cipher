@@ -44,7 +44,8 @@ const state = {
     letters: '',
     rank: 'quad',
     top: 50,
-    skip_tried: true,
+    skip_tried: false,
+    include_solved: false,
     log_tried: true,
     showPageGrid: false,
     steps: [
@@ -213,6 +214,7 @@ function buildCliPreview() {
   if (c.section) parts.push('--section ' + c.section);
   if (c.letters) parts.push('--letters ' + c.letters);
   if (c.skip_tried) parts.push('--skip-tried');
+  if (c.include_solved) parts.push('--include-solved');
   for (const st of c.steps) {
     if (!st.enabled) continue;
     const sd = getStepDef(st.step);
@@ -558,6 +560,10 @@ function renderWorkbench() {
                 <input type="checkbox" id="chk-override" ${!c.skip_tried ? 'checked' : ''}>
                 Override / force rerun
               </label>
+              <label class="check-inline" title="Also run on already-solved master pages (1-15, 72, 73). Off by default; solved pages are excluded and reported.">
+                <input type="checkbox" id="chk-include-solved" ${c.include_solved ? 'checked' : ''}>
+                Include solved pages
+              </label>
               <label class="check-inline" title="Persist evaluated recipes into lpknife/tried_log.json">
                 <input type="checkbox" id="chk-log-tried" ${c.log_tried ? 'checked' : ''}>
                 Record to Tried Log
@@ -764,6 +770,7 @@ function renderWorkbench() {
     $('#chk-skip-tried').checked = c.skip_tried;
     refreshCliPreview();
   };
+  $('#chk-include-solved').onchange = (e) => { c.include_solved = e.target.checked; refreshCliPreview(); };
   $('#chk-log-tried').onchange = (e) => { c.log_tried = e.target.checked; };
   $('#sel-rank').onchange = (e) => { c.rank = e.target.value; renderWorkbench(); };
   $('#inp-top').onchange = (e) => { c.top = Math.max(1, Math.min(200, Number(e.target.value) || 50)); };
@@ -832,7 +839,7 @@ async function executeChain() {
         pages: c.pages, concat: c.concat,
         runes: c.runes || null, lines: c.lines || null,
         section: c.section || null, letters: c.letters || null,
-        rank: c.rank, top: c.top, skip_tried: c.skip_tried, log_tried: c.log_tried,
+        rank: c.rank, top: c.top, skip_tried: c.skip_tried, log_tried: c.log_tried, include_solved: Boolean(c.include_solved),
         steps: c.steps.filter(s => s.enabled).map(s => ({ step: s.step, params: s.params })),
       }),
     });
@@ -875,6 +882,8 @@ function renderRunOutput() {
         <div class="stat-card lead"><small>Best Quad</small><span class="stat-val">${summary.best_quad != null ? Number(summary.best_quad).toFixed(4) : 'n/a'}</span></div>
         <div class="stat-card sage"><small>Elapsed</small><span class="stat-val">${summary.elapsed_ms} ms</span></div>
       </div>
+
+      <div role="status" style="margin-bottom:12px; color:var(--green-bright)" ${summary.notice ? '' : 'hidden'}>${esc(summary.notice || '')}${summary.message ? ' ' + esc(summary.message) : ''}</div>
 
       ${renderCalibrationBar(summary.best_quad)}
 
@@ -1221,7 +1230,7 @@ async function renderPagesTab() {
           </select>
           <button class="sm" id="pg-next">Next →</button>
           <span class="pill ${d.solved ? 'solved' : 'accent'}">${esc(d.status)}</span>
-          ${d.lp2_image != null ? `<span class="pill">LP2 image ${d.lp2_image}</span>` : ''}
+          ${d.lp2_image != null ? `<span class="pill">LP2 page ${d.lp2_image}</span>` : ''}
         </div>
         <div class="row">
           <button class="sm accent-btn" id="pg-send-wb">⚡ Open in Chain Builder</button>

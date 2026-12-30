@@ -37,7 +37,7 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | Path | What it is |
 |---|---|
 | `README.md` | Human overview and quick start |
-| `requirements.txt` | numpy, scipy, soundfile, mido |
+| `requirements.txt` | numpy, scipy, soundfile, mido, Pillow |
 | `shed_cipher/shed_extract.py` | Reads MP3/WAV, MIDI or a CSV with a `midi` column, finds the backward-ONION chains, prints the 8-bit and Base32 readings |
 | `shed_cipher/shed_embed.py` | Writes a 16-character message into a new song (MIDI, notes CSV, MP3, score) |
 | `shed_cipher/shed_common.py` | Bit rule, ONION marker search, readings, audio/MIDI I/O |
@@ -51,7 +51,14 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `workbench/` | Local LPKnife Workbench web UI (`server.py`, `static/{index.html,style.css,app.js,logo.png}`) |
 | `lpknife/lpk/` | lpknife library (steps, engine, scoring, sweeps, wizard, selftest) |
 | `lpknife/presets/` | JSON presets |
-| `lpknife/plugins/` | Auto-loaded plugins: `example_plugin.py` (template), `unwrap_image.py` (step `unwrap_jpeg`) |
+| `lpknife/plugins/` | Auto-loaded plugins, listed below |
+| `lpknife/plugins/example_plugin.py` | Template plugin (step `mirror_pairs`) |
+| `lpknife/plugins/unwrap_image.py` | Carves forward, reversed and inverted JPEGs (step `unwrap_jpeg`) |
+| `lpknife/plugins/comprehensive_music.py` | Maps runes to musical values and uses scales as keys (steps `dyad`, `prime_interval`, `midi_map`, `harmonic_pair`, `scale_key`, `rune_scale`) |
+| `lpknife/plugins/music_analysis.py` | Analyses note transcriptions: pitch sets, scale events, motifs, tritones, controls and transcription stability |
+| `lpknife/plugins/scale_degrees.py` | Loads note CSVs and converts notes to musical scale degrees (steps `notes_csv`, `scale_fit`, `scale_degrees`, `radix_pack`) |
+| `lpknife/music_synth_test.py` | Synthetic test for the music analysis plugin |
+| `lpknife/scale_synth_test.py` | Synthetic test for the scale degrees plugin |
 | `lpknife/unwrap_synth_test.py` | Synthetic test for the unwrap plugin |
 | `lpknife/audio/` | The two Cicada MP3s used as key files |
 
@@ -120,6 +127,7 @@ python3 lpknife.py run --pages 37 --step bytes:enc=translit_ascii --step "xor:fi
 python3 lpknife.py run --pages 37 --step bytes:enc=index_hex_text --sweep interconnectedness --sweep-offsets 3759000:3761000
 python3 lpknife.py run --pages 29 --step bytes:enc=index_hex_text --step "xor:file=interconnectedness;offset=3759392" --rank magic
 python3 lpknife.py replay lpk_runs/<folder> <id>      # recompute one logged result; prints "replay matches log: True"
+python3 lpknife.py run --pages 70-74 --step atbash --include-solved   # opt in to already-solved pages
 
 # unwrap plugin (page 29 atbash, 761 at offset 935953 has a forward segment)
 python3 lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text --step "xor:file=761;offset=935953" --step unwrap_jpeg --log all
@@ -136,7 +144,15 @@ value** where a step accepts it, for example `unwrap_jpeg:kinds=forward+reversed
 `--letters gp+EO=IO`, `combine:other=61+29`, `--pages "61+29+37"`; it does not create a sweep.
 
 Pages: `--pages 37`, `16-71`, `17,29,37`, `all`, `solved`, `unsolved`, `primes`, `"unsolved&primes"`,
-`"unsolved,!37"`, `lp2:21`. Page numbers are `master.txt` numbers. Add `--concat`, `--runes 0:128`,
+`"unsolved,!37"`, `lp2:21`. Page numbers are `master.txt` numbers.
+
+Page numbering: master = image − 1 and LP2 page = image − 17 (so LP2 page = master − 16), where image is the number of the full scan NN.jpg. For example, image 38.jpg is master 37 and LP2 page 21. Master 1 is the exception: its text is printed on image 01.jpg (00.jpg is the cover and 02.jpg is the chapter title).
+
+Solved master pages (1–15, 72 and 73) are excluded by default from runs, sweeps, the wizard, page listing, replay and the Workbench, with a notice naming the excluded pages. Pass `--include-solved` to `run`, `replay`, `wizard` or `list`, or check **Include solved pages** in the Workbench, to include them. The selftest opts in explicitly to verify known solutions. Solved pages may still be used as keys. See [lpknife/README.md](lpknife/README.md#solved-page-guard).
+
+The Workbench uses the first existing image folder in this order: `LPKNIFE_IMAGES`, `../images/scream314/assets/2014/liber-primus-complete` (relative to the repository root), then `<repo>/images/liber-primus-complete/`. If none exists, it downloads the images into `<repo>/images/liber-primus-complete/` (gitignored).
+
+Add `--concat`, `--runes 0:128`,
 `--lines 2-4`, `--section 1`.
 
 Output: each run writes a folder under `lpknife/lpk_runs/` (or `--out DIR`) with `summary.md`,
@@ -161,14 +177,14 @@ def mystep(s, n):
 (`'num'`, `'bytes'`, `'bits'`, `'text'`). `params` maps each name to `(default, help)`. The function gets a
 `Stream` (`kind`, `data`, `mod`, `seps`, `tag`, `page`) and returns a new one, usually `s.but(...)`.
 With `fan=True` it returns a list of `(extra_params, Stream)`, one output per item (see `unwrap_jpeg`).
-`"step"` is a reserved parameter name. Then check `python3 lpknife.py list steps mystep` and run it.
+`"step"` is a reserved parameter name. A step name that duplicates an existing step raises `ValueError`; loading stops and the original step is kept. To reuse another plugin's helpers, use `lpk.core.load_plugin('name')`, which loads each plugin only once. Then check `python3 lpknife.py list steps mystep` and run it.
 
 ## Testing before commit
 
-Both must pass before any commit that touches code:
+All four must pass before any commit that touches code:
 
 ```bash
-cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py
+cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py
 ```
 
 Also run the Shed extractor on an example and check the round trip if you touched `shed_cipher/`:

@@ -29,6 +29,7 @@ def mirror_pairs(s, keep):
   `s.but(data=..., kind=...)` copies it with changes.
 - `fan=True`: return a list of `(extra_params_dict, Stream)` to produce several outputs (see `unwrap_image.py`).
 - `"step"` is a reserved parameter name.
+- Step names must be unique. A duplicate name raises `ValueError` and keeps the original step. Load another plugin's helpers with `lpk.core.load_plugin('name')`.
 
 Check and test (from `lpknife/`):
 
@@ -37,6 +38,8 @@ python3 lpknife.py list steps mirror_pairs
 python3 lpknife.py run --pages 37 --step mirror_pairs --log all
 python3 lpknife.py selftest          # SELFTEST PASSED
 python3 unwrap_synth_test.py         # SYNTHETIC PASS
+python3 music_synth_test.py          # SYNTHETIC PASS
+python3 scale_synth_test.py          # SYNTHETIC PASS
 ```
 
 Add a synthetic test for non-trivial plugins, as `unwrap_synth_test.py` does. Keep plugins small; do not

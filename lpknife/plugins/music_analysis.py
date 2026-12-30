@@ -28,15 +28,11 @@ from itertools import combinations
 from lpk.core import step, Stream
 from lpk.data import find_file, ROOT as ROOT_DIR
 
-# reuse the scale plugin's helpers (Ian Ring mask conversion, presets, note names)
-try:
-    from lpk_plugin_scale_degrees import parse_scale, scale_name, note_name, NAMES, PRESETS, load_notes_csv
-except ImportError:  # direct import (tests)
-    import importlib.util as _ilu
-    _spec = _ilu.spec_from_file_location('lpk_plugin_scale_degrees', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scale_degrees.py'))
-    _sd = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_sd)
-    parse_scale, scale_name, note_name, NAMES, PRESETS, load_notes_csv = (
-        _sd.parse_scale, _sd.scale_name, _sd.note_name, _sd.NAMES, _sd.PRESETS, _sd.load_notes_csv)
+# reuse the scale plugin's helpers (Ian Ring mask conversion, presets, notes, ...)
+from lpk.core import load_plugin
+_sd = load_plugin('scale_degrees')
+parse_scale, scale_name, note_name, NAMES, PRESETS, load_notes_csv = (
+    _sd.parse_scale, _sd.scale_name, _sd.note_name, _sd.NAMES, _sd.PRESETS, _sd.load_notes_csv)
 
 EXTRA_DIRS = (os.path.join(ROOT_DIR, '..', 'public_release', 'data'),)
 
