@@ -97,9 +97,9 @@ The **Overlay selection** panel below the canvas has typed ranges and a readout 
 6. Choose scale (`0.5×`, `1×` full resolution, `2×`, or custom), crop (**Content** or **Full canvas**), background (white, match overlay, gray, black, transparent, or custom), and toggles for title, legend, selections, guides and markers.
 7. Click **Download PNG**. The default filename lists the visible image numbers, for example `lpknife_overlay_img24-40-50.png`.
 
-The export is drawn from the full-resolution page images, not from a screenshot of the viewport, and it keeps the on-screen layer order, tints, opacity, transforms, selections and any extras you added. Half-size viewing does not reduce export resolution. If the output would exceed this browser's canvas limit, the Workbench clamps the size and says so. Missing or slow images stop the export with a clear message.
+The export is drawn from the full-resolution page images, not from a screenshot of the viewport, and it keeps the on-screen layer order, tints, opacity, transforms, selections and any extras you added. Title, subtitle, legend and optional guide/marker labels are sized from the exported image width, with minimum and maximum sizes, so they stay readable at any scale or crop. The legend sits beside the overlay with padding and a gap. Half-size viewing does not reduce export resolution. If the output would exceed this browser's canvas limit, the Workbench clamps the size and says so. Missing or slow images stop the export with a clear message.
 
-**Save current** / **Export JSON** store layers, tints, offsets, title, legend, guides and markers, so the same figure can be reloaded later. `POST /api/overlay/plan` sanitises overlay JSON and returns the default filename plus a canvas-size plan.
+**Save current** / **Export JSON** store layers, tints, offsets, title, legend, guides and markers, so the same figure can be reloaded later. `POST /api/overlay/plan` sanitises overlay JSON and returns the default filename, a canvas-size plan, and the export text sizes for that width.
 
 ```bash
 python3 workbench/test_overlay_export.py

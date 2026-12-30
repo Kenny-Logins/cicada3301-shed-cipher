@@ -86,6 +86,27 @@ def canvas_limits(phone=False, max_side=None, max_pixels=None):
     return {'max_side': side, 'max_pixels': pixels}
 
 
+def _clamp(value, lo, hi):
+    return min(hi, max(lo, value))
+
+
+def export_text_sizes(width):
+    """Readable export text sizes, scaled from the output image width."""
+    w = max(1.0, _num(width, 1.0))
+    return {
+        'title': _clamp(w * 0.022, 28.0, 84.0),
+        'subtitle': _clamp(w * 0.014, 18.0, 52.0),
+        'legend_title': _clamp(w * 0.0145, 20.0, 48.0),
+        'legend': _clamp(w * 0.013, 18.0, 44.0),
+        'label': _clamp(w * 0.012, 16.0, 40.0),
+        'pad': _clamp(w * 0.020, 40.0, 88.0),
+        'legend_pad': _clamp(w * 0.012, 18.0, 36.0),
+        'legend_gap': _clamp(w * 0.018, 32.0, 72.0),
+        'swatch': _clamp(w * 0.011, 18.0, 34.0),
+        'row_gap': _clamp(w * 0.006, 8.0, 18.0),
+    }
+
+
 def plan_canvas_size(width, height, scale=1.0, phone=False, max_side=None, max_pixels=None):
     """Return the output size after applying scale and browser canvas limits."""
     limits = canvas_limits(phone=phone, max_side=max_side, max_pixels=max_pixels)
@@ -235,5 +256,6 @@ def plan_overlay_export(payload):
         'crop': crop,
         'background': background,
         'size': size,
+        'text': export_text_sizes(size['width']),
         'solved_guard': False,
     }

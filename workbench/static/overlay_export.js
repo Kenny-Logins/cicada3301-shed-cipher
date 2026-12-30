@@ -209,34 +209,80 @@ async function ovEnsureFullImages(onProgress) {
   return loaded;
 }
 
-function ovMeasureFigure(opts) {
-  const crop = opts.crop === 'full' ? ovLayerBounds(ovVisibleLayers()) : ovContentBounds(opts);
-  const pad = OV_EXPORT_STORE_PAD;
-  const plotW = Math.max(1, crop.maxX - crop.minX);
-  const plotH = Math.max(1, crop.maxY - crop.minY);
-  const fig = ov.figure || ovEmptyFigure();
-  const showTitle = opts.title && (fig.title || fig.subtitle);
-  const titleH = showTitle ? (fig.title ? 42 : 0) + (fig.subtitle ? 28 : 0) + 16 : 0;
-  const legendRows = opts.legend ? ovLegendRows() : [];
-  let legendW = 0;
-  if (legendRows.length) {
-    const probe = document.createElement('canvas').getContext('2d');
-    probe.font = '15px sans-serif';
-    let textW = probe.measureText(fig.legendTitle || 'Layers').width;
-    for (const row of legendRows) textW = Math.max(textW, probe.measureText(row.text).width);
-    legendW = Math.ceil(Math.max(220, textW + 64));
-  }
-  const legendH = legendRows.length ? 36 + legendRows.length * 26 : 0;
-  const extraRight = (opts.guides && fig.guides.some(g => g.axis !== 'v' && g.label)) ? 80 : 0;
-  const width = pad + plotW + extraRight + (legendW ? legendW + 24 : 0) + pad;
-  const height = pad + titleH + Math.max(plotH, legendH) + pad;
-  return { crop, pad, plotW, plotH, titleH, legendRows, legendW, legendH, extraRight, width, height, showTitle };
+function ovClamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+function ovExportTextSizes(width) {
+  const w = Math.max(1, Number(width) || 1);
+  return {
+    title: ovClamp(w * 0.022, 28, 84),
+    subtitle: ovClamp(w * 0.014, 18, 52),
+    legendTitle: ovClamp(w * 0.0145, 20, 48),
+    legend: ovClamp(w * 0.013, 18, 44),
+    label: ovClamp(w * 0.012, 16, 40),
+    pad: ovClamp(w * 0.020, 40, 88),
+    legendPad: ovClamp(w * 0.012, 18, 36),
+    legendGap: ovClamp(w * 0.018, 32, 72),
+    swatch: ovClamp(w * 0.011, 18, 34),
+    rowGap: ovClamp(w * 0.006, 8, 18),
+  };
 }
 
-function ovWorldMapper(layout, scale) {
-  const ox = (layout.pad) * scale;
-  const oy = (layout.pad + layout.titleH) * scale;
-  return (wx, wy) => [ox + (wx - layout.crop.minX) * scale, oy + (wy - layout.crop.minY) * scale];
+function ovMeasureLegend(rows, sizes, title) {
+  if (!rows.length) return { legendW: 0, legendH: 0 };
+  const probe = document.createElement('canvas').getContext('2d');
+  probe.font = `700 ${sizes.legendTitle}px sans-serif`;
+  let textW = probe.measureText(title || 'Layers').width;
+  probe.font = `${sizes.legend}px sans-serif`;
+  for (const row of rows) textW = Math.max(textW, probe.measureText(row.text).width);
+  const legendW = Math.ceil(textW + sizes.swatch + sizes.legendPad * 3);
+  const rowH = sizes.legend + sizes.rowGap;
+  const legendH = Math.ceil(sizes.legendPad * 2 + sizes.legendTitle + sizes.rowGap + rows.length * rowH);
+  return { legendW, legendH, rowH };
+}
+
+function ovMeasureFigure(opts, scale) {
+  const crop = opts.crop === 'full' ? ovLayerBounds(ovVisibleLayers()) : ovContentBounds(opts);
+  const plotW = Math.max(1, (crop.maxX - crop.minX) * scale);
+  const plotH = Math.max(1, (crop.maxY - crop.minY) * scale);
+  const fig = ov.figure || ovEmptyFigure();
+  const showTitle = opts.title && (fig.title || fig.subtitle);
+  const legendRows = opts.legend ? ovLegendRows() : [];
+  let sizes = ovExportTextSizes(plotW + 480);
+  let measured = ovMeasureLegend(legendRows, sizes, fig.legendTitle);
+  let extraRight = 0;
+  if (opts.guides && fig.guides.some(g => g.label)) extraRight = Math.ceil(sizes.label * 4.2);
+  let titleH = 0;
+  if (showTitle) {
+    titleH = sizes.pad * 0.35;
+    if (fig.title) titleH += sizes.title * 1.25;
+    if (fig.subtitle) titleH += sizes.subtitle * 1.35;
+    titleH += sizes.pad * 0.25;
+  }
+  let width = sizes.pad + plotW + extraRight + (measured.legendW ? measured.legendW + sizes.legendGap : 0) + sizes.pad;
+  sizes = ovExportTextSizes(width);
+  measured = ovMeasureLegend(legendRows, sizes, fig.legendTitle);
+  extraRight = (opts.guides && fig.guides.some(g => g.label)) ? Math.ceil(sizes.label * 4.2) : 0;
+  titleH = 0;
+  if (showTitle) {
+    titleH = sizes.pad * 0.35;
+    if (fig.title) titleH += sizes.title * 1.25;
+    if (fig.subtitle) titleH += sizes.subtitle * 1.35;
+    titleH += sizes.pad * 0.25;
+  }
+  width = sizes.pad + plotW + extraRight + (measured.legendW ? measured.legendW + sizes.legendGap : 0) + sizes.pad;
+  const height = sizes.pad + titleH + Math.max(plotH, measured.legendH) + sizes.pad;
+  return {
+    crop, scale, sizes, pad: sizes.pad, plotW, plotH, titleH,
+    legendRows, legendW: measured.legendW, legendH: measured.legendH, rowH: measured.rowH || 0,
+    extraRight, width, height, showTitle,
+  };
+}
+
+function ovWorldMapper(layout) {
+  const ox = layout.pad;
+  const oy = layout.pad + layout.titleH;
+  const s = layout.scale;
+  return (wx, wy) => [ox + (wx - layout.crop.minX) * s, oy + (wy - layout.crop.minY) * s];
 }
 
 function ovDrawLayerTo(g, layer, img, map, scale) {
@@ -262,9 +308,10 @@ function ovDrawLayerTo(g, layer, img, map, scale) {
   g.restore();
 }
 
-function ovDrawGuides(g, map, scale, bounds) {
+function ovDrawGuides(g, map, scale, bounds, textPx) {
   const fig = ov.figure;
   if (!fig || !fig.showGuides) return;
+  const fontPx = textPx || Math.max(11, 16 * scale);
   g.save();
   g.globalAlpha = 1;
   g.globalCompositeOperation = 'source-over';
@@ -282,22 +329,23 @@ function ovDrawGuides(g, map, scale, bounds) {
     g.stroke();
     if (guide.label) {
       g.fillStyle = guide.color;
-      g.font = `${Math.max(9, 16 * scale)}px sans-serif`;
+      g.font = `${fontPx}px sans-serif`;
       if (guide.axis === 'v') {
         const p = map(guide.pos, bounds.minY);
-        g.fillText(guide.label, p[0] + 6 * scale, p[1] - 8 * scale);
+        g.fillText(guide.label, p[0] + fontPx * 0.35, p[1] - fontPx * 0.4);
       } else {
         const p = map(bounds.maxX, guide.pos);
-        g.fillText(guide.label, p[0] + 8 * scale, p[1] + 5 * scale);
+        g.fillText(guide.label, p[0] + fontPx * 0.4, p[1] + fontPx * 0.35);
       }
     }
   }
   g.restore();
 }
 
-function ovDrawMarkers(g, map, scale) {
+function ovDrawMarkers(g, map, scale, textPx) {
   const fig = ov.figure;
   if (!fig || !fig.showMarkers) return;
+  const fontPx = textPx || Math.max(11, 15 * scale);
   g.save();
   g.globalCompositeOperation = 'source-over';
   g.globalAlpha = 1;
@@ -306,18 +354,18 @@ function ovDrawMarkers(g, map, scale) {
     const lp = map(m.x + m.labelDx, m.y + m.labelDy);
     if (m.label) {
       g.strokeStyle = m.color;
-      g.lineWidth = Math.max(1, 1.5 * scale);
+      g.lineWidth = Math.max(1.5, fontPx * 0.08);
       g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(lp[0], lp[1]); g.stroke();
     }
     g.fillStyle = m.color;
     g.beginPath(); g.arc(p[0], p[1], Math.max(2, m.r * scale), 0, Math.PI * 2); g.fill();
     g.strokeStyle = '#ffffff';
-    g.lineWidth = Math.max(1, 1.5 * scale);
+    g.lineWidth = Math.max(1.5, fontPx * 0.08);
     g.stroke();
     if (m.label) {
       g.fillStyle = m.color;
-      g.font = `600 ${Math.max(9, 15 * scale)}px sans-serif`;
-      g.fillText(m.label, lp[0] + 4 * scale, lp[1]);
+      g.font = `600 ${fontPx}px sans-serif`;
+      g.fillText(m.label, lp[0] + fontPx * 0.3, lp[1]);
     }
   }
   g.restore();
@@ -350,47 +398,50 @@ function ovDrawSelections(g, map, scale) {
   g.restore();
 }
 
-function ovDrawTitleLegend(g, layout, scale, opts) {
+function ovDrawTitleLegend(g, layout, opts) {
   const fig = ov.figure;
+  const sizes = layout.sizes;
   const ink = opts.background === 'black' || opts.background === 'transparent' && ov.background === 'black' ? '#f4f4f4' : '#1b1b1b';
   const muted = opts.background === 'black' ? '#c8c8c8' : '#444444';
   if (layout.showTitle) {
-    let y = (layout.pad + 28) * scale;
+    let y = layout.pad + sizes.title;
     if (fig.title) {
       g.fillStyle = ink;
-      g.font = `700 ${Math.max(12, 28 * scale)}px sans-serif`;
-      g.fillText(fig.title, layout.pad * scale, y);
-      y += 30 * scale;
+      g.font = `700 ${sizes.title}px sans-serif`;
+      g.fillText(fig.title, layout.pad, y);
+      y += sizes.title * 0.35 + sizes.subtitle;
     }
     if (fig.subtitle) {
       g.fillStyle = muted;
-      g.font = `${Math.max(9, 16 * scale)}px sans-serif`;
-      g.fillText(fig.subtitle, layout.pad * scale, y);
+      g.font = `${sizes.subtitle}px sans-serif`;
+      g.fillText(fig.subtitle, layout.pad, y);
     }
   }
   if (layout.legendRows.length) {
-    const x = (layout.pad + layout.plotW + layout.extraRight + 24) * scale;
-    const y = (layout.pad + layout.titleH) * scale;
-    const w = layout.legendW * scale;
-    const h = layout.legendH * scale;
+    const x = layout.pad + layout.plotW + layout.extraRight + sizes.legendGap;
+    const y = layout.pad + layout.titleH;
+    const w = layout.legendW;
+    const h = layout.legendH;
     g.fillStyle = opts.background === 'black' ? 'rgba(20,20,20,0.92)' : 'rgba(255,255,255,0.94)';
     g.strokeStyle = opts.background === 'black' ? '#888' : '#222';
-    g.lineWidth = Math.max(1, 1.5 * scale);
+    g.lineWidth = Math.max(1.5, sizes.legend * 0.08);
     g.beginPath();
-    if (g.roundRect) g.roundRect(x, y, w, h, 8 * scale); else g.rect(x, y, w, h);
+    if (g.roundRect) g.roundRect(x, y, w, h, Math.max(8, sizes.legend * 0.35)); else g.rect(x, y, w, h);
     g.fill(); g.stroke();
     g.fillStyle = ink;
-    g.font = `700 ${Math.max(9, 15 * scale)}px sans-serif`;
-    g.fillText(fig.legendTitle || 'Layers', x + 12 * scale, y + 22 * scale);
+    g.font = `700 ${sizes.legendTitle}px sans-serif`;
+    const titleY = y + sizes.legendPad + sizes.legendTitle;
+    g.fillText(fig.legendTitle || 'Layers', x + sizes.legendPad, titleY);
     layout.legendRows.forEach((row, i) => {
-      const ry = y + (40 + i * 26) * scale;
+      const ry = titleY + sizes.rowGap + sizes.legend + i * layout.rowH;
+      const sw = sizes.swatch;
       g.fillStyle = row.color;
-      g.fillRect(x + 12 * scale, ry - 11 * scale, 14 * scale, 14 * scale);
+      g.fillRect(x + sizes.legendPad, ry - sw + 2, sw, sw);
       g.strokeStyle = '#222';
-      g.strokeRect(x + 12 * scale, ry - 11 * scale, 14 * scale, 14 * scale);
+      g.strokeRect(x + sizes.legendPad, ry - sw + 2, sw, sw);
       g.fillStyle = ink;
-      g.font = `${Math.max(8, 13 * scale)}px sans-serif`;
-      g.fillText(row.text, x + 34 * scale, ry);
+      g.font = `${sizes.legend}px sans-serif`;
+      g.fillText(row.text, x + sizes.legendPad * 2 + sw, ry);
     });
   }
 }
@@ -398,11 +449,24 @@ function ovDrawTitleLegend(g, layout, scale, opts) {
 async function ovRenderExport(opts, onProgress) {
   const images = await ovEnsureFullImages(onProgress);
   if (onProgress) onProgress('Rendering export…');
-  const layout = ovMeasureFigure(opts);
-  const plan = ovPlanSize(layout.width, layout.height, opts.scale);
+  const requested = Math.max(0.05, Number(opts.scale) || 1);
+  let scale = requested;
+  let layout = ovMeasureFigure(opts, scale);
+  let plan = ovPlanSize(layout.width, layout.height, 1);
+  for (let i = 0; i < 3 && plan.clamped; i++) {
+    scale = scale * (plan.width / Math.max(1, layout.width));
+    layout = ovMeasureFigure(opts, scale);
+    plan = ovPlanSize(layout.width, layout.height, 1);
+  }
+  plan.scale = scale;
+  plan.requested_scale = requested;
   const canvas = document.createElement('canvas');
-  canvas.width = plan.width;
-  canvas.height = plan.height;
+  canvas.width = Math.max(1, Math.floor(layout.width));
+  canvas.height = Math.max(1, Math.floor(layout.height));
+  if (plan.clamped) {
+    canvas.width = plan.width;
+    canvas.height = plan.height;
+  }
   const g = canvas.getContext('2d');
   if (!g) throw new Error('This browser could not create an export canvas.');
   const fill = ovBackgroundFill(opts.background, opts.customBg);
@@ -410,15 +474,19 @@ async function ovRenderExport(opts, onProgress) {
   else g.clearRect(0, 0, canvas.width, canvas.height);
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = 'high';
-  const map = ovWorldMapper(layout, plan.scale);
+  if (plan.clamped) {
+    const fit = Math.min(canvas.width / Math.max(1, layout.width), canvas.height / Math.max(1, layout.height));
+    g.scale(fit, fit);
+  }
+  const map = ovWorldMapper(layout);
   for (const layer of ov.layers) {
     if (!layer.visible) continue;
-    ovDrawLayerTo(g, layer, images[layer.image], map, plan.scale);
+    ovDrawLayerTo(g, layer, images[layer.image], map, scale);
   }
-  if (opts.guides) ovDrawGuides(g, map, plan.scale, layout.crop);
-  if (opts.markers) ovDrawMarkers(g, map, plan.scale);
-  if (opts.selections) ovDrawSelections(g, map, plan.scale);
-  ovDrawTitleLegend(g, layout, plan.scale, opts);
+  if (opts.guides) ovDrawGuides(g, map, scale, layout.crop, layout.sizes.label);
+  if (opts.markers) ovDrawMarkers(g, map, scale, layout.sizes.label);
+  if (opts.selections) ovDrawSelections(g, map, scale);
+  ovDrawTitleLegend(g, layout, opts);
   return { canvas, plan, layout, filename: opts.filename || ovDefaultFilename() };
 }
 
@@ -481,7 +549,7 @@ async function ovRefreshExportPreview() {
     preview.width = rendered.canvas.width;
     preview.height = rendered.canvas.height;
     preview.getContext('2d').drawImage(rendered.canvas, 0, 0);
-    const full = ovPlanSize(rendered.layout.width, rendered.layout.height, opts.scale);
+    const full = rendered.plan;
     const warn = $('#ovx-warn');
     if (warn) {
       const bits = [`Export size ${full.width}×${full.height} px at ${Math.round(full.scale * 1000) / 1000}×.`];

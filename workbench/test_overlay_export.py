@@ -14,6 +14,7 @@ BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 
 from overlay_export import (  # noqa: E402
+    export_text_sizes,
     overlay_export_filename,
     overlay_page_numbers,
     plan_canvas_size,
@@ -83,6 +84,23 @@ class OverlayExportHelpersTest(unittest.TestCase):
         self.assertEqual(state['figure']['markers'][0]['r'], 2.0)
         self.assertEqual(state['filename'], 'lpknife_overlay_img74.png')
 
+    def test_export_text_scales_with_output_width(self):
+        large = export_text_sizes(2864)
+        half = export_text_sizes(1432)
+        tiny = export_text_sizes(400)
+        huge = export_text_sizes(12000)
+        self.assertGreater(large['title'], 50)
+        self.assertGreater(large['legend'], 30)
+        self.assertGreater(large['subtitle'], 30)
+        self.assertGreater(large['label'], 28)
+        self.assertAlmostEqual(half['title'], max(28.0, 1432 * 0.022), places=5)
+        self.assertEqual(tiny['title'], 28.0)
+        self.assertEqual(tiny['legend'], 18.0)
+        self.assertEqual(huge['title'], 84.0)
+        self.assertEqual(huge['legend'], 44.0)
+        self.assertGreater(large['legend_gap'], 32)
+        self.assertGreater(large['legend_pad'], 18)
+
     def test_plan_overlay_export_defaults_and_guard_flag(self):
         plan = plan_overlay_export({
             'state': {'layers': [{'image': 49}, {'image': 66, 'dx': -762, 'dy': 564}]},
@@ -93,6 +111,8 @@ class OverlayExportHelpersTest(unittest.TestCase):
         self.assertFalse(plan['solved_guard'])
         self.assertEqual(plan['size']['width'], 3000)
         self.assertEqual(plan['size']['height'], 4000)
+        self.assertGreater(plan['text']['title'], 50)
+        self.assertGreater(plan['text']['legend'], 30)
 
 
 class OverlayExportServerTest(unittest.TestCase):
@@ -130,6 +150,8 @@ class OverlayExportServerTest(unittest.TestCase):
         self.assertEqual(data['filename'], 'lpknife_overlay_img24-40.png')
         self.assertEqual(data['size']['width'], 900)
         self.assertEqual(data['size']['height'], 1100)
+        self.assertEqual(data['text']['title'], 28.0)
+        self.assertGreaterEqual(data['text']['legend'], 18.0)
         self.assertFalse(data['solved_guard'])
 
     def test_export_script_is_served(self):
@@ -137,6 +159,8 @@ class OverlayExportServerTest(unittest.TestCase):
             body = res.read().decode('utf-8')
         self.assertIn('Export overlay image', body)
         self.assertIn('ovRenderExport', body)
+        self.assertIn('ovExportTextSizes', body)
+        self.assertIn('w * 0.022', body)
 
     def test_solved_page_guard_still_excludes_solved_pages_from_runs(self):
         payload = json.dumps({
