@@ -431,7 +431,7 @@ executeChain = async function () {
         pages: c.pages, concat: c.concat,
         letters: c.letters || null,
         input_items: c.customInput.items,
-        rank: c.rank, top: c.top, skip_tried: false, log_tried: false,
+        rank: c.rank, top: c.top, skip_tried: false, log_tried: false, include_solved: Boolean(c.include_solved),
         steps: c.steps.filter(s => s.enabled).map(s => ({ step: s.step, params: s.params })),
       }),
     });

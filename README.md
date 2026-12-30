@@ -55,6 +55,14 @@ Add `--genre classical --vibe sad` to `shed_embed.py` for a real arrangement. Th
 
 The audio reader is tuned to this kit's own renders. Live recordings are untested, and there's no checksum, so one misread note can change the output. MIDI reads exactly.
 
+## Liber Primus page numbers
+
+Page numbering: master = image − 1 and LP2 page = image − 17 (so LP2 page = master − 16), where image is the number of the full scan NN.jpg. For example, image 38.jpg is master 37 and LP2 page 21. Master 1 is the exception: its text is printed on image 01.jpg (00.jpg is the cover and 02.jpg is the chapter title).
+
+The Workbench uses the first existing image folder in this order: `LPKNIFE_IMAGES`, `../images/scream314/assets/2014/liber-primus-complete` (relative to the repository root), then `<repo>/images/liber-primus-complete/`. If none exists, it downloads the images into `<repo>/images/liber-primus-complete/` (gitignored).
+
+Solved master pages (1–15, 72, 73) are excluded from LPKnife runs unless you pass `--include-solved` or check **Include solved pages** in the Workbench. See [lpknife/README.md](lpknife/README.md#solved-page-guard).
+
 ## Credits and further reading
 
 *761.MP3* and *Interconnectedness.mp3* in `lpknife/audio/` are Cicada 3301's work, not mine. They're included so results can be reproduced.

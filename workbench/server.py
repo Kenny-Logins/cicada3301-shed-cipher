@@ -25,6 +25,7 @@ if str(LPK_ROOT) not in sys.path:
     sys.path.insert(0, str(LPK_ROOT))
 
 from lpk import data as lpk_data
+from lpk import engine as lpk_engine
 from lpk.core import STEPS, Stream, compile_steps, combos, execute, load_all
 from lpk.score import METRICS, score, views, sep_str
 from lpk.tried import CALIBRATION, VERDICTS, TriedLog, canonical_recipe, recipe_hash, recipe_to_cli
@@ -83,7 +84,7 @@ KNOWN_SOLVES = [
     },
     {
         'id': 'known_p72_an_end',
-        'name': 'Page 72 / LP2 p56 — An End (Totient Prime Stream)',
+        'name': 'Page 72 / LP2 page 56 — An End (Totient Prime Stream)',
         'category': 'known_solves',
         'description': 'Verified calibration solve: prime_minus_1 sub with F-skip beam (quad -4.8570)',
         'pages': '72',
@@ -483,7 +484,8 @@ def _run_chain(payload):
         rank = 'quad'
     top_n = max(1, min(200, int(payload.get('top') or 50)))
     min_word = max(2, min(12, int(payload.get('min_word') or 4)))
-    skip_tried = bool(payload.get('skip_tried', True))
+    skip_tried = bool(payload.get('skip_tried', lpk_engine.DEFAULTS['skip_tried']))
+    include_solved = payload.get('include_solved', False) is True
     log_tried = bool(payload.get('log_tried', True))
     raw_steps = payload.get('steps') or []
 
@@ -507,33 +509,39 @@ def _run_chain(payload):
     comp = compile_steps(step_specs)
     n_combos = combos(comp)
 
-    if '+' in pages_spec:
-        page_groups = lpk_data.ordered_groups(pages_spec)
-    else:
-        nums = lpk_data.select_pages(pages_spec)
-        page_groups = [nums] if concat else [[n] for n in nums]
-
     units = []
     custom_items = payload.get('input_items') or None
     custom_text = None
     if custom_items:
         if not isinstance(custom_items, list):
             raise ValueError('input_items must be a list of {page, n}')
-        custom_text = _selection_text(custom_items)
-        vals, seps, _, _ = lpk_data.parse_runes(custom_text)
         src_pages = sorted({int(it['page']) for it in custom_items})
-        units.append({'pages': src_pages, 'label': 'selection', 'vals': vals, 'seps': seps, 'custom': True})
+        kept_pages, excluded = lpk_data.filter_solved(src_pages, include_solved)
+        if excluded:
+            print(lpk_data.solved_notice(excluded), file=sys.stderr, flush=True)
+        kept_items = [it for it in custom_items if int(it['page']) in kept_pages]
         # A hand-picked selection is not a page recipe: never match or write tried-log entries for it.
         skip_tried = False
         log_tried = False
+        if kept_items:
+            custom_text = _selection_text(kept_items)
+            vals, seps, _, _ = lpk_data.parse_runes(custom_text)
+            units.append({'pages': kept_pages, 'label': 'selection', 'vals': vals, 'seps': seps, 'custom': True})
     else:
-        for g in page_groups:
-            vals, seps = lpk_data.load_unit(g, runes_slice, lines_slice, section_slice)
-            if vals:
-                label = str(g[0]) if len(g) == 1 else '+'.join(map(str, g))
-                units.append({'pages': g, 'label': label, 'vals': vals, 'seps': seps})
+        _, excluded = lpk_engine.select_groups(pages_spec, concat, include_solved)
+        units = lpk_engine.units(dict(pages=pages_spec, concat=concat, runes=runes_slice, lines=lines_slice,
+                                      section=section_slice, include_solved=include_solved))
+        # Keep the Workbench's labels, which list every page of a joined unit.
+        for u in units:
+            if len(u['pages']) > 1:
+                u['label'] = '+'.join(map(str, u['pages']))
 
-    if not units:
+    notice = lpk_data.solved_notice(excluded) if excluded else None
+    all_excluded = not units and bool(excluded)
+    if all_excluded:
+        log_tried = False
+        skip_tried = False
+    elif not units:
         raise ValueError(f'No runes found for pages={pages_spec!r}')
 
     total_planned = n_combos * len(units)
@@ -571,7 +579,8 @@ def _run_chain(payload):
                 'unit': u['label'],
                 'steps': steps_used,
                 'recipe': crec,
-                'cli_cmd': ('# custom rune selection (Workbench Rune Select); input: ' + custom_text) if custom_text else recipe_to_cli(crec),
+                'cli_cmd': ('# custom rune selection (Workbench Rune Select); input: ' + custom_text) if custom_text else (
+                    recipe_to_cli(crec) + (' --include-solved' if any(n in lpk_data.SOLVED for n in u['pages']) else '')),
                 'kind': out_stream.kind,
                 'mod': out_stream.mod,
                 'tag': out_stream.tag,
@@ -682,6 +691,12 @@ def _run_chain(payload):
             'calibration': CALIBRATION,
             'errors': errors,
             'custom_input': custom_text,
+            'excluded_solved': excluded,
+            'notice': notice,
+            'message': lpk_data.no_pages_message(
+                ','.join(map(str, excluded)) if custom_items else pages_spec) if all_excluded else None,
+            'include_solved': include_solved,
+            'skip_tried': skip_tried,
         },
         'results': top_results,
         'step_trace': step_trace,
@@ -697,7 +712,7 @@ _IMG_CACHE = Path(os.environ.get('LPKNIFE_IMAGE_CACHE') or '/tmp/lpknife_workben
 
 
 def image_for_master(m):
-    """master 1 = img 01; master m = img m+1 for m >= 2 (img 00 = cover, img 02 = chapter title)."""
+    """image = master + 1 (master = image - 1); exception: master 1 = img 01 (img 00 = cover, img 02 = chapter title)."""
     return 1 if m == 1 else m + 1
 
 

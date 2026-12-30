@@ -1,5 +1,5 @@
 """Interactive menu: pick pages, chain steps, set scans, save as a preset, run."""
-import json, os
+import json, os, sys
 from .core import STEPS, load_all, compile_steps, combos
 from .score import METRICS
 from . import engine, data
@@ -45,15 +45,26 @@ def build_pipeline():
         steps.append(spec)
 
 
-def run():
+def run(include_solved=False):
     load_all()
     print('lpknife wizard')
     while True:
         pages = ask('Pages (37 | 16-71 | 17,29,37 | 61+29 joined in that order | unsolved | solved | primes | all | lp2:21)', '37')
         try:
-            data.ordered_groups(pages) if '+' in pages else data.select_pages(pages); break
+            groups, excluded = engine.select_groups(pages)
+            if not groups and not excluded:
+                raise ValueError(f'page spec {pages!r} selects no pages with runes')
         except ValueError as e:
             print(e)
+            continue
+        include = include_solved is True
+        if excluded and not include:
+            print(data.solved_notice(excluded), file=sys.stderr, flush=True)
+            include = ask('Include these solved pages in this session only? y/n', 'n').lower() == 'y'
+            if not include and not groups:
+                print(data.no_pages_message(pages))
+                continue
+        break
     cfg = dict(pages=pages)
     cfg['concat'] = ask('Join the pages into one stream? y/n', 'n').lower() == 'y'
     for k, q in (('runes', 'Rune slice start:end'), ('lines', 'Lines, e.g. 2-4'), ('section', 'Sections, e.g. 1')):
@@ -84,4 +95,4 @@ def run():
     json.dump(cfg, open(path, 'w'), indent=2)
     print(f'Saved {path}. Run it again with: python lpknife.py run --preset {path}')
     if ask('Run now? y/n', 'y').lower() == 'y':
-        engine.run(cfg)
+        engine.run(dict(cfg, include_solved=include))

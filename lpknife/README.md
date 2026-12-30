@@ -4,7 +4,7 @@ Pick pages, chain steps in the order you want, scan any setting over a list or r
 
 ## Setup
 
-    pip install numpy          # pyyaml too, only if you want YAML presets
+    pip install numpy pillow   # pyyaml too, only if you want YAML presets
     cd lpknife
     python lpknife.py selftest # solved pages must come out rank 1
     python lpknife.py wizard   # menu driven, saves your choices as a preset
@@ -28,13 +28,22 @@ page37_deep does not include the MP3 sweeps or the joined-page layered reading; 
     --pages 16-71         range
     --pages 17,29,37      list
     --pages unsolved      also: all, solved, primes, "unsolved&primes", "unsolved,!37"
-    --pages lp2:21        by LP2 image number (master page 16 = image 0)
+    --pages lp2:21        by LP2 page number (LP2 page = image − 17; LP2 page 0 = image 17 = master 16)
     --concat              join the selected pages into one stream
     --runes 0:128         rune slice;  --lines 2-4;  --section 1
 
-Page numbers are master.txt page numbers. Master page 37 is about LP2 image 21.
-An image called 37.jpg in the LP2 set is master page 53. The image mapping is inferred from the transcription table, so check it
-against the scan if it matters.
+Page numbers are master.txt page numbers. master = image − 1 and LP2 page = image − 17 (so LP2 page = master − 16), where image is the number of the full scan NN.jpg. For example, image 38.jpg is master 37 and LP2 page 21. Master 1 is the exception: its text is printed on image 01.jpg (00.jpg is the cover and 02.jpg is the chapter title).
+
+### Solved-page guard
+
+Solved master pages (1–15, 72 and 73) are excluded by default from every page selection: `all`, `solved`, `primes`, ranges, exclusion lists such as `!37`, explicit lists and joined pages. This applies to `run` (including presets, dry runs and offset sweeps), `list pages`, the wizard, `replay` and Workbench runs, including Rune Select input. Excluded pages are named in a one-line notice.
+
+    python lpknife.py run --pages 70-74 --step atbash --include-solved
+    python lpknife.py replay lpk_runs/<folder> <id> --include-solved
+
+Add `--include-solved` to include them for that command. The Workbench has an **Include solved pages** checkbox, off by default (API field `"include_solved": true`). The wizard asks whether to include excluded solved pages and defaults to no. The opt-in is not saved by the wizard, and saved presets or earlier runs do not enable it: pass the flag each time. If no pages remain, nothing is run and the command says so (the CLI exits with status 1). Replaying a recorded result that contains any solved page requires the opt-in, because removing pages would change that result.
+
+Using a solved page's text **as a key** remains allowed, for example `stream:source=page;key=72` or `combine:other=72`. The guard only concerns the pages being scanned or decrypted. Browsing pages in the Workbench and reading previously saved logs are also still possible. The selftest explicitly opts in to verify known solutions.
 
 ## Building a chain
 
@@ -207,6 +216,8 @@ Drop a .py file in plugins/ (see plugins/example_plugin.py):
         """What it does."""
         return s.but(data=[(v + n) % 29 for v in s.data])
 
+Step names must be unique. Registering a step whose name is already used raises a `ValueError`, stops loading and keeps the original step. Any steps registered earlier by that failing plugin are removed. Rename the new step to fix the conflict. Plugins that reuse another plugin should load it with `lpk.core.load_plugin('name')`, which loads each plugin only once.
+
 ## Unwrapping hidden images (plugin unwrap_image.py)
 
 plugins/unwrap_image.py adds the step unwrap_jpeg (bytes input). It cuts out JPEGs the way the 2014 Cicada dump had to be unwrapped:
@@ -221,7 +232,7 @@ declared length fits; whether it reaches SOS) and tried with PIL. The step fans 
 already unwrapped, and its tag says kind@start-end, length, valid and opens.
 
     python lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text \
-        --step xor:file=interconnectedness;offset=0..1000 --step unwrap_jpeg --log all
+        --step "xor:file=interconnectedness;offset=0..1000" --step unwrap_jpeg --log all
 
 Parameters: kinds=all (default; or boundary, or e.g. forward+reversed), ends=first (nearest end) | all (every end),
 min_len=4, keep=segments | report (report leaves the input unchanged and lists the records in the tag).
@@ -332,6 +343,8 @@ Auto verdicts use the calibration scale (information only):
 
 Manual verdicts set by the user are never overwritten by future auto-runs. Nothing is ever deleted: `dead` only marks a recipe as skippable while preserving its full raw output.
 
+Both the CLI and the Workbench run previously logged recipes again by default. Skipping recipes logged as dead is optional in both (`--skip-tried` in the CLI, **Skip tried (dead)** in the Workbench).
+
 ### CLI Usage
 
 ```bash
@@ -376,6 +389,6 @@ Two extra sidebar tabs:
 - **07 Rune Select** shows one master page line by line from the transcription. Each rune is clickable (hover shows line:position, page position, Latin, GP index and prime). Select with click, click-drag, Shift-click (extend), Ctrl/Cmd-click (add/remove), line labels, or the typed range box (`L3:5-L4:12`, `L8-L9`, `#17-#20`, comma lists, `P49:` prefix for another master page). The selection is kept when switching pages, so it can span pages, and it is remembered in the browser. The readout gives rune count, runes, Latin, indices, primes, index sum and prime sum (★ if prime) and distinct runes. **Use as input** makes the selection the Chain Builder's input stream (sent as `input_items` to `/api/run`; original separators kept between neighbouring runes, `-` between non-neighbours, `&` at page changes; such runs are not written to the tried log). **Use as key** writes the selection's Latin into the `key` of vigenere/beaufort steps, the `key` of stream steps (setting `source=word`), and the `primer` of autokey steps, or adds a vigenere step if the chain has none of those. Copy buttons export runes, Latin and indices.
 - **08 Page Overlay** stacks 2+ page images as layers on a canvas. Each layer has a page picker (image and master numbers), show/hide, opacity, rotation (any angle, ±90/180 buttons), flip horizontal/vertical, scale, dx/dy in full-resolution pixels (drag the selected layer, numeric inputs, arrow-key nudge), blend mode (normal, multiply, difference, screen) and layer order. Wheel zooms, Shift/right/middle drag pans, and the cursor readout gives each layer's source pixel. Named presets are saved in localStorage and can be exported/imported as JSON. The built-in preset reproduces image 66 shifted dx −762, dy +564 onto image 49 at the same scale.
 
-New endpoints: `/api/layout/<master page>` (line/rune structure), `/api/images` (list), `/api/images/NN.jpg` and `/api/images/NN.jpg?size=half` (half-size copies cached in `/tmp/lpknife_workbench_imgcache` with Pillow when available; otherwise full images are served). Only `NN.jpg` names inside the images folder are served. The folder defaults to `../images/scream314/assets/2014/liber-primus-complete` relative to the repository root; override with `LPKNIFE_IMAGES`.
+New endpoints: `/api/layout/<master page>` (line/rune structure), `/api/images` (list), `/api/images/NN.jpg` and `/api/images/NN.jpg?size=half` (half-size copies cached in `/tmp/lpknife_workbench_imgcache` with Pillow when available; otherwise full images are served). Only `NN.jpg` names inside the images folder are served. The Workbench uses the first existing image folder in this order: `LPKNIFE_IMAGES`, `../images/scream314/assets/2014/liber-primus-complete` (relative to the repository root), then `<repo>/images/liber-primus-complete/`. If none exists, it downloads the images into `<repo>/images/liber-primus-complete/` (gitignored).
 
-Page numbers: master 1 = img 01; master m = img m+1 for m ≥ 2 (img 00 is the cover, img 02 the chapter title). Line numbers in Rune Select are the physical `/`-lines of master.txt. On master 67 the nine base-60 lines before the first rune are not counted by LPKnife's `--lines`, so its first rune line is `--lines` 1 but Rune Select L10; that label shows `=1`.
+Page numbering: master = image − 1 and LP2 page = image − 17 (so LP2 page = master − 16), where image is the number of the full scan NN.jpg. For example, image 38.jpg is master 37 and LP2 page 21. Master 1 is the exception: its text is printed on image 01.jpg (00.jpg is the cover and 02.jpg is the chapter title). Line numbers in Rune Select are the physical `/`-lines of master.txt. On master 67 the nine base-60 lines before the first rune are not counted by LPKnife's `--lines`, so its first rune line is `--lines` 1 but Rune Select L10; that label shows `=1`.

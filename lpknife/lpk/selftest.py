@@ -40,7 +40,8 @@ def run():
     ok_all = True
     print(f'{len(STEPS)} steps registered')
     for title, pages, expect, phrase in CASES:
-        vals, seps = data.load_unit(pages)
+        # Explicit opt-in: the selftest verifies the known solutions of solved pages.
+        vals, seps = data.load_unit(pages, include_solved=True)
         start = Stream('num', vals, mod=29, seps=seps)
         rows = []
         for kind, specs in CANDIDATES:
@@ -74,6 +75,7 @@ def run():
     ok_all &= new_features()
     ok_all &= mask_group_features()
     ok_all &= tried_log_features()
+    ok_all &= guard_features()
     print('SELFTEST', 'PASSED' if ok_all else 'FAILED')
     return ok_all
 
@@ -268,4 +270,171 @@ def tried_log_features():
         check('tried log exports valid CSV and JSON', e_lead['hash'] in csv_out and 'EA P REA T THEOANG' in csv_out
               and e_lead['hash'] in tl2.export_json())
 
+    return ok_all
+
+
+def guard_features():
+    """Solved-page guard, duplicate step names and Workbench defaults."""
+    import contextlib, importlib.util, io, json, tempfile
+    from unittest import mock
+    from . import engine, cli, core, wizard
+    ok_all = True
+
+    def check(name, cond):
+        nonlocal ok_all
+        ok_all &= bool(cond)
+        print(f"{'PASS' if cond else 'FAIL'}  {name}")
+
+    def capture(fn, *args, **kw):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                res = fn(*args, **kw)
+            except SystemExit as e:
+                res, code = None, e.code
+        return res, out.getvalue(), err.getvalue(), code
+
+    def records(folder):
+        with open(os.path.join(folder, 'results.jsonl'), encoding='utf-8') as f:
+            return [p for line in f for p in json.loads(line)['pages']]
+
+    expected = ('Notice: excluded solved master page(s) 72, 73; '
+                'use --include-solved (Workbench: Include solved pages) to include them.')
+    with tempfile.TemporaryDirectory() as td:
+        log = os.path.join(td, 'tried.json')
+        base = dict(steps=['atbash'], log='all', log_tried=False, tried_log=log, out=os.path.join(td, 'run'))
+
+        for spec in ('all', 'primes', '70-74', '!37', '15,37,72', '72+37+73', 'lp2:55-57'):
+            chosen, _, err, _ = capture(lambda: [n for g in engine.select_groups(spec)[0] for n in g])
+            selected = capture(data.select_pages, spec)[0] if '+' not in spec else capture(data.ordered_groups, spec)[0]
+            flat = [n for g in selected for n in (g if isinstance(g, list) else [g])]
+            included = [n for g in engine.select_groups(spec, include_solved=True)[0] for n in g]
+            check(f'solved-page guard: {spec} excludes solved pages by default and opt-in includes them',
+                  not (set(chosen) & data.SOLVED) and not (set(flat) & data.SOLVED)
+                  and bool(set(included) & data.SOLVED))
+
+        res, out, err, _ = capture(engine.run, dict(base, pages='70-74'), yes=True, quiet=True)
+        check('engine excludes solved pages and prints one notice',
+              records(base['out']) == [70, 71] and err.strip().splitlines() == [expected])
+        res, out, err, _ = capture(engine.run, dict(base, pages='70-74', include_solved=True), yes=True, quiet=True)
+        check('engine include_solved=True includes solved pages without a notice',
+              records(base['out']) == [70, 71, 72, 73] and not err)
+
+        none_dir = os.path.join(td, 'none')
+        res, out, err, _ = capture(engine.run, dict(base, pages='72', out=none_dir), yes=True, quiet=True)
+        check('only solved pages: nothing runs and the reason is printed',
+              res['n'] == 0 and not os.path.exists(none_dir) and 'excluded solved master page(s) 72;' in err
+              and 'nothing was run' in err)
+
+        # Replay of the opted-in run still requires a new opt-in.
+        rep, _, err, _ = capture(engine.replay, base['out'], 3)
+        rep2, _, err2, _ = capture(engine.replay, base['out'], 3, include_solved=True)
+        rep3, _, _, _ = capture(engine.replay, base['out'], 1)
+        check('replay excludes solved pages unless opted in again',
+              rep is None and 'excluded solved master page(s) 72;' in err and rep2 is not None and rep3 is not None)
+
+        # CLI flag, and a saved preset cannot enable the opt-in by itself.
+        with mock.patch.object(engine, 'run') as mocked:
+            preset = os.path.join(td, 'preset.json')
+            with open(preset, 'w') as f:
+                json.dump(dict(pages='72,37', steps=['atbash'], include_solved=True), f)
+            mocked.return_value = None
+            cli.main(['run', '--preset', preset, '--dry-run'])
+            default_flag = mocked.call_args[0][0]['include_solved']
+            cli.main(['run', '--preset', preset, '--dry-run', '--include-solved'])
+            opted_flag = mocked.call_args[0][0]['include_solved']
+        check('CLI --include-solved is required for each run', default_flag is False and opted_flag is True)
+
+        try:
+            data.load_unit([72])
+            refused = False
+        except ValueError:
+            refused = True
+        check('direct page loading refuses solved pages by default', refused)
+
+        v, seps = data.load_unit([37], runes='0:8')
+        key_out = next(execute(compile_steps(['stream:source=page;key=72;op=add']), Stream('num', v, mod=29, seps=seps)))[1]
+        check('solved page text remains usable as a key', len(key_out.data) == 8)
+
+        sw = dict(base, pages='71,72', runes='0:8', steps=[], out=os.path.join(td, 'sweep'),
+                  sweep=dict(key='hex:' + '00' * 600, op='mod29_sub', offsets='0:1'))
+        capture(engine.run, sw, yes=True, quiet=True)
+        with open(os.path.join(td, 'sweep', 'sweep.jsonl'), encoding='utf-8') as f:
+            swept = [json.loads(line)['pages'] for line in f]
+        check('offset sweep excludes solved pages by default', swept == [[71]])
+
+        cwd = os.getcwd()
+        try:
+            os.chdir(td)
+            prompts = []
+            def answer(prompt=''):
+                prompts.append(prompt)
+                if prompt.startswith('Pages ('):
+                    return '72,37'
+                return ''
+            with mock.patch('builtins.input', side_effect=answer), \
+                 mock.patch.object(wizard, 'build_pipeline', return_value=['atbash']), \
+                 mock.patch.object(engine, 'run') as mocked:
+                _, out, err, _ = capture(wizard.run)
+                wcfg = mocked.call_args[0][0] if mocked.call_args else {}
+            with open(os.path.join(td, 'presets_user', 'my_scan.json')) as f:
+                saved = json.load(f)
+            check('wizard excludes solved pages by default, prints the notice and does not save an opt-in',
+                  wcfg.get('include_solved') is False and err.strip() ==
+                  'Notice: excluded solved master page(s) 72; use --include-solved (Workbench: Include solved pages) to include them.'
+                  and 'include_solved' not in saved)
+        finally:
+            os.chdir(cwd)
+
+        # Collision: a plugin defining one new step and then a duplicate must fail completely.
+        pdir = os.path.join(td, 'fake', 'plugins')
+        os.makedirs(pdir)
+        with open(os.path.join(pdir, 'collision.py'), 'w') as f:
+            f.write("from lpk.core import step\n"
+                    "@step('_guard_test_new', 'order')\n"
+                    "def first(s):\n    return s\n"
+                    "@step('atbash', 'order')\n"
+                    "def duplicate(s):\n    return s\n")
+        original = core.STEPS['atbash']
+        error = ''
+        try:
+            with mock.patch.object(core, 'ROOT', os.path.join(td, 'fake')):
+                core.load_plugin('collision')
+        except ValueError as e:
+            error = str(e)
+        check('duplicate step name raises an error and keeps the original step',
+              "duplicate step name 'atbash'" in error and core.STEPS['atbash'] is original
+              and '_guard_test_new' not in core.STEPS and 'collision' not in core._PLUGINS)
+
+        server_path = os.path.join(os.path.dirname(data.ROOT), 'workbench', 'server.py')
+        if os.path.isfile(server_path):
+            with mock.patch.dict(os.environ, {'LPKNIFE_TRIED_LOG': log}):
+                spec = importlib.util.spec_from_file_location('lpknife_selftest_workbench', server_path)
+                wb = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(wb)
+                payload = dict(pages='70-74', runes='0:5', steps=['atbash'], log_tried=False)
+                w1, _, err, _ = capture(wb._run_chain, payload)
+                w2, _, _, _ = capture(wb._run_chain, dict(payload, include_solved=True))
+                w3, _, _, _ = capture(wb._run_chain, dict(payload, pages='72'))
+                w4, _, _, _ = capture(wb._run_chain, dict(payload, pages='37',
+                                    input_items=[{'page': 72, 'n': 1}, {'page': 37, 'n': 1}]))
+                pages_of = lambda w: sorted(p for r in w['results'] for p in r['pages'])
+                check('Workbench excludes solved pages by default and returns the notice',
+                      pages_of(w1) == [70, 71] and w1['summary']['notice'] == expected
+                      and w3['results'] == [] and 'nothing was run' in (w3['summary']['message'] or ''))
+                check('Workbench include_solved option includes solved pages',
+                      pages_of(w2) == [70, 71, 72, 73] and w2['summary']['notice'] is None)
+                check('Workbench custom rune selection excludes solved pages by default', pages_of(w4) == [37])
+
+                from .tried import TriedLog
+                tl = TriedLog(log)
+                p2 = dict(pages='37', runes='0:5', steps=['atbash'])
+                first, _, _, _ = capture(wb._run_chain, p2)
+                tl.set_verdict(first['results'][0]['hash'], verdict='dead')
+                again, _, _, _ = capture(wb._run_chain, p2)
+                skipped, _, _, _ = capture(wb._run_chain, dict(p2, skip_tried=True))
+                check('Workbench and CLI both rerun logged-dead recipes unless skip-tried is enabled',
+                      again['summary']['executed'] == 1 and skipped['summary']['skipped_dead'] == 1
+                      and engine.DEFAULTS['skip_tried'] is False)
     return ok_all

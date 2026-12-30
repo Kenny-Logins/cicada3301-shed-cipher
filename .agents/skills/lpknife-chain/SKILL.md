@@ -26,6 +26,8 @@ python3 lpknife.py replay lpk_runs/<folder> <id>
 - `+` joins choices inside one value where the step supports it (`kinds=forward+reversed`,
   `--letters gp+EO=IO`, `combine:other=61+29`, `--pages "61+29+37"`). It is not a sweep.
 - Pages: `--pages 37 | 16-71 | 17,29,37 | all | solved | unsolved | primes | "unsolved&primes" | lp2:21`.
+- Page numbering: master = image − 1 and LP2 page = image − 17 (so LP2 page = master − 16), where image is the number of the full scan NN.jpg. For example, image 38.jpg is master 37 and LP2 page 21. Master 1 is the exception: its text is printed on image 01.jpg (00.jpg is the cover and 02.jpg is the chapter title).
+- Solved master pages (1–15, 72, 73) are excluded by default, with a notice. Add `--include-solved` to `run`, `replay`, `wizard` or `list` only when the user wants to include them. In the Workbench, use **Include solved pages**. Using solved pages as keys remains allowed.
 
 ## XOR against files and offset sweeps
 

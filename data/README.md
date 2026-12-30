@@ -7,6 +7,10 @@
 | `ngrams.npz` | English letter-frequency tables counted from Project Gutenberg books 10, 1342 and 2600. |
 | `interconnectedness_notes.csv` | My 942-note transcription of Cicada 3301's *Interconnectedness*. |
 
+## Page numbers
+
+Page numbering: master = image − 1 and LP2 page = image − 17 (so LP2 page = master − 16), where image is the number of the full scan NN.jpg. For example, image 38.jpg is master 37 and LP2 page 21. Master 1 is the exception: its text is printed on image 01.jpg (00.jpg is the cover and 02.jpg is the chapter title).
+
 ## Word list notice (SCOWL)
 
 > Copyright 2000-2011 by Kevin Atkinson

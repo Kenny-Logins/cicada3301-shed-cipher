@@ -1,5 +1,5 @@
 """Gematria Primus, page parsing and page selection."""
-import os, re
+import os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the lpknife folder
 
@@ -94,7 +94,7 @@ def _term(term):
     if term == 'primes':
         return {n for n in have if is_prime(n)}
     off = 0
-    if term.startswith('lp2:'):          # image number in the 2014 LP2 set: lp2:0 = master page 16
+    if term.startswith('lp2:'):          # LP2 page = image - 17 = master - 16: lp2:0 = image 17 = master page 16
         term, off = term[4:], 16
     m = re.fullmatch(r'(\d+)(?:-(\d+))?', term)
     if not m:
@@ -103,7 +103,24 @@ def _term(term):
     return {n for n in range(a + off, b + off + 1) if n in have}
 
 
-def select_pages(spec):
+def solved_notice(excluded):
+    return (f"Notice: excluded solved master page(s) {', '.join(map(str, excluded))}; "
+            "use --include-solved (Workbench: Include solved pages) to include them.")
+
+
+def filter_solved(nums, include_solved=False):
+    # Return (kept pages, excluded solved pages), preserving order and repeats.
+    nums = list(nums)
+    if include_solved is True:
+        return nums, []
+    return [n for n in nums if n not in SOLVED], sorted({n for n in nums if n in SOLVED})
+
+
+def no_pages_message(spec):
+    return f'No pages remain for {str(spec)!r}: all selected pages are solved and were excluded; nothing was run.'
+
+
+def select_pages(spec, include_solved=False, notify=True):
     """'37', '16-71', '17,29,37', 'unsolved&primes', 'unsolved,!37'."""
     inc, exc = set(), set()
     for part in str(spec).split(','):
@@ -122,10 +139,13 @@ def select_pages(spec):
     out = sorted(inc - exc)
     if not out:
         raise ValueError(f'page spec {spec!r} selects no pages with runes')
-    return out
+    kept, excluded = filter_solved(out, include_solved)
+    if excluded and notify:
+        print(solved_notice(excluded), file=sys.stderr, flush=True)
+    return kept
 
 
-def ordered_groups(spec):
+def ordered_groups(spec, include_solved=False, notify=True):
     """'61+29+37,16' -> [[61, 29, 37], [16]]; order is kept, repeats allowed."""
     out = []
     for part in str(spec).split(','):
@@ -134,7 +154,15 @@ def ordered_groups(spec):
             g += sorted(_term(term))
         if g:
             out.append(g)
-    return out
+    kept_groups, excluded = [], set()
+    for g in out:
+        kept, ex = filter_solved(g, include_solved)
+        excluded.update(ex)
+        if kept:
+            kept_groups.append(kept)
+    if excluded and notify:
+        print(solved_notice(sorted(excluded)), file=sys.stderr, flush=True)
+    return kept_groups
 
 
 def _rng(s):
@@ -142,9 +170,12 @@ def _rng(s):
     return int(a), int(b or a)
 
 
-def load_unit(nums, runes=None, lines=None, section=None):
+def load_unit(nums, runes=None, lines=None, section=None, include_solved=False):
     """One working unit from one or more pages, with optional sub-range.
     lines / section are 1-based and inclusive ('2-4'); runes is a python slice 'start:end'."""
+    _, excluded = filter_solved(nums, include_solved)
+    if excluded:
+        raise ValueError(solved_notice(excluded))
     text = '&'.join(pages()[n] for n in nums)
     vals, seps, ln, sc = parse_runes(text)
     keep = list(range(len(vals)))
