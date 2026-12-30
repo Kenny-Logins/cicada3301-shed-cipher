@@ -21,6 +21,8 @@ import uuid
 BASE = Path(__file__).resolve().parent
 REPO = BASE.parent
 LPK_ROOT = REPO / 'lpknife'
+if str(BASE) not in sys.path:
+    sys.path.insert(0, str(BASE))
 if str(LPK_ROOT) not in sys.path:
     sys.path.insert(0, str(LPK_ROOT))
 
@@ -29,6 +31,8 @@ from lpk import engine as lpk_engine
 from lpk.core import STEPS, Stream, compile_steps, combos, execute, load_all
 from lpk.score import METRICS, score, views, sep_str
 from lpk.tried import CALIBRATION, VERDICTS, TriedLog, canonical_recipe, recipe_hash, recipe_to_cli
+
+from overlay_export import plan_overlay_export
 
 load_all()
 
@@ -1174,6 +1178,9 @@ class Handler(SimpleHTTPRequestHandler):
             if path == '/api/images':
                 return self._send_json(_images_list())
 
+            if path == '/api/overlay/plan':
+                return self._send_json({'error': 'POST overlay state and export options'}, 405)
+
             if path.startswith('/api/images/'):
                 name = unquote(path[len('/api/images/'):])
                 half = (qs.get('size') or [''])[0] == 'half'
@@ -1271,6 +1278,9 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json({'error': 'Invalid page number'}, 400)
                 updated = _apply_box_override(int(num_str), self._read_json_body())
                 return self._send_json(updated)
+
+            if path == '/api/overlay/plan':
+                return self._send_json(plan_overlay_export(self._read_json_body()))
 
             if path == '/api/run':
                 return self._send_json(_run_chain(self._read_json_body()))
