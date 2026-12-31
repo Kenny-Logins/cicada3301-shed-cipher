@@ -15,8 +15,10 @@ sys.path.insert(0, HERE)
 
 from lpk.core import Stream, load_all
 from lpk.data import load_unit, select_pages
-from lpk.nearmiss import GARBLED_QUAD
-from lpk.nearmiss_stats import compare_counts, empty_counts, expectation_row, tally_flags
+from lpk.nearmiss import GARBLED_QUAD, is_readable_quad
+from lpk.nearmiss_stats import (
+    compare_counts, conditional_binomial_upper, empty_counts, expectation_row, tally_flags,
+)
 from lpk.runkey import (
     brute_near_miss_count,
     encrypt_running_key,
@@ -94,10 +96,30 @@ rand_key = rng.integers(0, 29, size=400).tolist()
 null = estimate_null_near_misses(
     rand_cipher, [rand_key], modes=['sub'], skips=['none'], stride=1,
     n_nulls=2500, seed=3301, page=[51], seps=[''] * 66,
+    min_null_hits=0,
 )
 null_rate = (null['near_miss'] / null['n']) if null['n'] else None
 check('(b) null sample size is the requested number of decrypts',
       null['n'] == 2500, f"n={null['n']}")
+check('(b) readable uses the detector threshold, not the near-miss flag',
+      is_readable_quad(-6.20) and is_readable_quad(-5.97)
+      and not is_readable_quad(-6.21) and not is_readable_quad(None))
+p65, s65 = load_unit([65])
+k65 = load_key('kjv_genesis')
+scan65 = scan_near_misses(p65, s65, k65, modes=['sub', 'add', 'beaufort'],
+                          skips=['none', 'f'], stride=1, top=1, page=[65])
+# Spot-check the known readable decrypt and the full readable count.
+from lpk.core import Stream as _Stream
+from lpk.score import score as _score
+from lpk.runkey import decrypt_running_key as _dec
+plain65 = _dec(p65, k65, 69301, 'sub', None)
+sc65 = _score(_Stream('num', plain65, mod=29, seps=s65, tag='rune', page=65))
+check('(b) page 65 offset 69301 is readable by the shared quad rule',
+      is_readable_quad(sc65.get('quad')) and sc65.get('near_miss') is False
+      and sc65.get('quad') >= -6.20)
+check('(b) page 65 x kjv_genesis readable count is the shared-rule count',
+      scan65['readable'] == 48 and scan65['n'] == 848976,
+      f"readable={scan65['readable']} n={scan65['n']}")
 check('(b) expected-count estimate is close to the empirical random rate',
       null_rate is not None and emp_rate > 0
       and abs(null_rate - emp_rate) < 0.01,
@@ -154,7 +176,7 @@ units = [dict(pages=[37], label='37', vals=period_cipher, seps=[''] * len(period
 result = sweep_pages(
     units, texts=key_path, modes=['sub'], skips=['none'], stride=1,
     baseline=0, seed=3301, max_offsets=len(rev) * 12, top=1, workers=1,
-    near_miss_top=20, near_miss_nulls=4000,
+    near_miss_top=20, near_miss_nulls=4000, near_miss_min_null_hits=0,
 )
 pair = result['pages'][0]['texts'][0]
 exp = (pair.get('near_miss_expectation') or {}).get('near_miss') or {}
@@ -179,6 +201,39 @@ check('(c) sweep_pages recovers a readable planted decrypt',
       best and best.get('quad') is not None and best['quad'] >= GARBLED_QUAD
       and best.get('offset') == offset,
       f"best={None if not best else {k: best.get(k) for k in ('offset', 'quad', 'near_miss')}}")
+
+# Adaptive null sampling: keep going until the minimum hit count, deterministically.
+low_cipher = list(load_key('lp_solved'))[:180]
+low_key = list(load_key('liber_al'))
+a1 = estimate_null_near_misses(
+    low_cipher, [low_key], modes=['sub'], skips=['none'],
+    n_nulls=64, seed=3301, page=[37], seps=[''] * len(low_cipher),
+    min_null_hits=8, nulls_max=20000, batch=64,
+)
+a2 = estimate_null_near_misses(
+    low_cipher, [low_key], modes=['sub'], skips=['none'],
+    n_nulls=64, seed=3301, page=[37], seps=[''] * len(low_cipher),
+    min_null_hits=8, nulls_max=20000, batch=64,
+)
+check('(b) adaptive null sampling is deterministic for a fixed seed',
+      a1['n'] == a2['n'] and a1['near_miss'] == a2['near_miss'] and a1['n'] >= 64,
+      f"a1={a1} a2={a2}")
+check('(b) adaptive null sampling stops at the minimum hit count or the cap',
+      (a1['near_miss'] >= 8 and not a1['cap_reached'] and a1['n'] >= 64)
+      or (a1['cap_reached'] and a1['n'] == 20000),
+      f"a1={a1}")
+cap = estimate_null_near_misses(
+    low_cipher, [low_key], modes=['sub'], skips=['none'],
+    n_nulls=32, seed=3301, page=[37], seps=[''] * len(low_cipher),
+    min_null_hits=10**6, nulls_max=96, batch=32,
+)
+check('(b) adaptive null sampling stops at the cap and records cap_reached',
+      cap['n'] == 96 and cap['cap_reached'] is True and cap['near_miss'] < 10**6,
+      f"cap={cap}")
+check('(b) conditional binomial upper tail is 1 when nothing was observed',
+      conditional_binomial_upper(0, 1000, 5, 1000) == 1.0)
+check('(b) conditional binomial flags a large observed excess',
+      conditional_binomial_upper(80, 1000, 10, 1000) < 0.05)
 
 # ---------------------------------------------------------------- (d) solved-page guard
 kept = select_pages('1-16', include_solved=False)

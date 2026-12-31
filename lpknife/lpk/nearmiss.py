@@ -28,7 +28,14 @@ MAX_PERIOD = 12
 Z_RANDOM_MIN = 3.0
 Z_ENGLISH_MAX = 3.0
 # Quad at or above the tried-log lead line already looks like a readable solve.
+# Readable, everywhere in LPKnife, means this same test on the scored output:
+# quad is not None and quad >= GARBLED_QUAD. A readable output is not a near-miss.
 GARBLED_QUAD = CALIBRATION['lead_threshold']  # -6.20
+
+
+def is_readable_quad(quad) -> bool:
+    """True when the quadgram score is in the readable range used by the near-miss detector."""
+    return quad is not None and float(quad) >= GARBLED_QUAD
 
 # Known solves, used only to measure English IoC / frequencies. Not a page scan.
 _SOLVED_PLAINTEXT = (

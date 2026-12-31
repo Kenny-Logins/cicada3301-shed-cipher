@@ -41,7 +41,11 @@ def add_runkey_parser(sub):
     p.add_argument('--near-miss-top', type=int, default=20, dest='near_miss_top',
                    help='near-miss decrypts printed/saved per page and text (default 20; 0 = all)')
     p.add_argument('--near-miss-nulls', type=int, default=4096, dest='near_miss_nulls',
-                   help='null decrypts per page for the chance rate (default 4096; 0 = skip nulls)')
+                   help='starting null decrypts per page (default 4096; 0 = skip nulls)')
+    p.add_argument('--near-miss-min-null-hits', type=int, default=20, dest='near_miss_min_null_hits',
+                   help='keep sampling until this many null near-miss hits (default 20; 0 = fixed sample)')
+    p.add_argument('--near-miss-nulls-max', type=int, default=262144, dest='near_miss_nulls_max',
+                   help='cap on adaptive null decrypts per page (default 262144)')
     p.add_argument('--workers', type=int, default=1, help='1-4 page/text workers')
     p.add_argument('--list', action='store_true', dest='list_texts', help='list library texts and exit')
     p.add_argument('--out', help='write results.jsonl, scores.jsonl, summary.txt, near_miss_report.json and near_miss_report.tsv under this folder')
@@ -117,7 +121,9 @@ def handle_runkey(a):
         f"running-key sweep  pages={a.pages}  texts={texts}  modes={','.join(modes)}  "
         f"skip={a.skip}  stride={a.stride}  baseline={a.baseline}  seed={a.seed}  "
         f"continue_key={continue_key}  near_miss_top={getattr(a, 'near_miss_top', 20)}  "
-        f"near_miss_nulls={getattr(a, 'near_miss_nulls', 4096)}"
+        f"near_miss_nulls={getattr(a, 'near_miss_nulls', 4096)}  "
+        f"near_miss_min_null_hits={getattr(a, 'near_miss_min_null_hits', 20)}  "
+        f"near_miss_nulls_max={getattr(a, 'near_miss_nulls_max', 262144)}"
     )
     print('Raw outputs below are complete. Chance baselines are information only; nothing is dropped.')
     print('Library:')
@@ -131,11 +137,15 @@ def handle_runkey(a):
 
     near_miss_top = int(getattr(a, 'near_miss_top', 20))
     near_miss_nulls = int(getattr(a, 'near_miss_nulls', 4096))
+    near_miss_min_null_hits = int(getattr(a, 'near_miss_min_null_hits', 20))
+    near_miss_nulls_max = int(getattr(a, 'near_miss_nulls_max', 262144))
     result = sweep_pages(
         units, texts=texts, modes=modes, skips=skips, stride=a.stride,
         baseline=a.baseline, seed=a.seed, continue_key=continue_key,
         max_offsets=a.max_offsets, top=a.top, workers=getattr(a, 'workers', 1),
         near_miss_top=near_miss_top, near_miss_nulls=near_miss_nulls,
+        near_miss_min_null_hits=near_miss_min_null_hits,
+        near_miss_nulls_max=near_miss_nulls_max,
     )
     print(
         f"sweep outputs={result['outputs']}  seconds={result['seconds']:.3f}  "
@@ -236,9 +246,18 @@ def handle_runkey(a):
     print()
     print(format_report(
         rows, n_tests=n_tests, seed=a.seed,
-        null_n=near_miss_nulls if near_miss_nulls else 0,
+        null_n=None,
     ))
     print('Per-page null seed = (--seed + 1000003 * first page number) mod 2^32.')
+    for page in result['pages']:
+        null = page.get('near_miss_null') or {}
+        print(
+            f"page {page['unit']['label']} null sample: n={null.get('n', 0)}  "
+            f"near_miss_hits={null.get('near_miss', 0)}  "
+            f"min_hits={null.get('min_null_hits', near_miss_min_null_hits)}  "
+            f"cap={null.get('nulls_max', near_miss_nulls_max)}  "
+            f"cap_reached={bool(null.get('cap_reached'))}"
+        )
     totals = result.get('near_miss_totals') or {}
     print(
         f"Near-miss totals: outputs={totals.get('n', 0)}  readable={totals.get('readable', 0)}  "

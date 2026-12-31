@@ -114,16 +114,51 @@ def rate_upper_95(hits: int, n: int) -> Optional[float]:
         return min(1.0, (centre + margin) / den)
 
 
+def conditional_binomial_upper(observed: int, n_outputs: int, null_hits: int, null_n: int) -> Optional[float]:
+    """Upper tail of a conditional binomial test of two rates.
+
+    Given the total hits ``observed + null_hits``, and assuming the observed
+    sweep and the null sample share one rate, the observed count is
+    Binomial(total, n_outputs / (n_outputs + null_n)). This accounts for
+    uncertainty in the estimated null rate. Poisson, by contrast, treats the
+    expected count as known.
+    """
+    observed = int(observed)
+    n_outputs = int(n_outputs)
+    null_hits = int(null_hits)
+    null_n = int(null_n)
+    if n_outputs <= 0 or null_n <= 0:
+        return None
+    total = observed + null_hits
+    if total <= 0 or observed <= 0:
+        return 1.0
+    p = n_outputs / (n_outputs + null_n)
+    try:
+        from scipy.stats import binom
+        return float(binom.sf(observed - 1, total, p))
+    except Exception:
+        # Direct sum; total hits in these reports stay modest.
+        from math import comb
+        tail = 0.0
+        for k in range(observed, total + 1):
+            tail += comb(total, k) * (p ** k) * ((1.0 - p) ** (total - k))
+        return max(0.0, min(1.0, tail))
+
+
 def expectation_row(observed: int, n_outputs: int, null_hits: int, null_n: int,
-                    n_tests: int = 1, alpha: float = ALPHA) -> dict:
+                    n_tests: int = 1, alpha: float = ALPHA,
+                    cap_reached: bool = False, min_null_hits: int = 0) -> dict:
     """Observed count vs chance expectation from a null sample.
 
     ``expected = (null_hits / null_n) * n_outputs``.
     ``ratio = observed / expected`` (None when expected is 0).
-    ``p_poisson`` is the Poisson upper tail using ``expected``.
-    When the null sample saw 0 hits, ``expected`` is 0; the significance
-    decision then uses a 95% upper bound on the null rate so a small sample
-    cannot manufacture a zero expected count. Bonferroni uses ``n_tests``.
+    ``p_poisson`` is the Poisson upper tail using ``expected`` and treats that
+    expected count as known. The decision p-value is a conditional binomial
+    test, which accounts for uncertainty in the null rate.
+    When the adaptive sampler hits its cap before ``min_null_hits``, and the
+    null sample saw 0 hits, ``expected`` is 0; the significance decision then
+    uses a 95% upper bound on the null rate so a capped sample cannot
+    manufacture a zero expected count. Bonferroni uses ``n_tests``.
     """
     observed = int(observed)
     n_outputs = int(n_outputs)
@@ -141,7 +176,7 @@ def expectation_row(observed: int, n_outputs: int, null_hits: int, null_n: int,
         )
     null_rate = null_hits / null_n
     expected = null_rate * n_outputs
-    used_bound = null_hits == 0
+    used_bound = bool(cap_reached and null_hits < int(min_null_hits or 0) and null_hits == 0)
     if used_bound:
         bound = rate_upper_95(0, null_n) or 0.0
         expected_decision = bound * n_outputs
@@ -150,7 +185,11 @@ def expectation_row(observed: int, n_outputs: int, null_hits: int, null_n: int,
     p_point = poisson_upper_tail(observed, expected) if expected > 0 else (
         1.0 if observed <= 0 else 0.0
     )
-    p_decision = poisson_upper_tail(observed, expected_decision)
+    p_cond = conditional_binomial_upper(observed, n_outputs, null_hits, null_n)
+    if used_bound:
+        p_decision = poisson_upper_tail(observed, expected_decision)
+    else:
+        p_decision = p_cond
     p_bonf = None if p_decision is None else min(1.0, p_decision * n_tests)
     ratio = None if expected <= 0 else (observed / expected)
     alpha_b = alpha / n_tests
@@ -165,9 +204,11 @@ def expectation_row(observed: int, n_outputs: int, null_hits: int, null_n: int,
     return dict(
         observed=observed, n_outputs=n_outputs, null_hits=null_hits, null_n=null_n,
         null_rate=null_rate, expected=expected, expected_decision=expected_decision,
-        ratio=ratio, p_poisson=p_point, p_decision=p_decision, p_bonferroni=p_bonf,
-        n_tests=n_tests, alpha=alpha, alpha_bonferroni=alpha_b, verdict=verdict,
-        used_rate_upper_bound=used_bound, underpowered=underpowered,
+        ratio=ratio, p_poisson=p_point, p_conditional=p_cond, p_decision=p_decision,
+        p_bonferroni=p_bonf, n_tests=n_tests, alpha=alpha, alpha_bonferroni=alpha_b,
+        verdict=verdict, used_rate_upper_bound=used_bound, underpowered=underpowered,
+        cap_reached=bool(cap_reached), min_null_hits=int(min_null_hits or 0),
+        test='conditional binomial' if not used_bound else 'poisson upper bound after null cap',
     )
 
 
@@ -176,12 +217,15 @@ def compare_counts(observed: dict, null_counts: dict, n_tests: int = 1,
     """Expectation rows for total / polyalphabetic / other / readable."""
     n_outputs = int(observed.get('n') or 0)
     null_n = int(null_counts.get('n') or 0)
+    cap_reached = bool(null_counts.get('cap_reached'))
+    min_null_hits = int(null_counts.get('min_null_hits') or 0)
     out = {}
     for key in ('near_miss', 'polyalphabetic', 'other', 'readable'):
         out[key] = expectation_row(
             int(observed.get(key) or 0), n_outputs,
             int(null_counts.get(key) or 0), null_n,
             n_tests=n_tests, alpha=alpha,
+            cap_reached=cap_reached, min_null_hits=min_null_hits,
         )
     out['observed'] = dict(observed)
     out['null'] = dict(null_counts)
@@ -243,14 +287,16 @@ def format_report(rows: Sequence[dict], n_tests: int, alpha: float = ALPHA,
     """Human-readable observed-vs-expected table. Neutral wording."""
     lines = [
         'Near-miss counts versus chance (information only; every output is kept).',
-        f'Significance: Poisson upper tail, alpha={alpha}, Bonferroni over {n_tests} '
+        f'Significance: conditional binomial test, alpha={alpha}, Bonferroni over {n_tests} '
         f'page/text pair(s) so the per-pair threshold is {alpha / max(1, n_tests):.6g}.',
         'A pair is labelled "above chance" only when the observed near-miss count '
         'exceeds the expected count and the Bonferroni-adjusted p-value is below alpha. '
         'Otherwise the pair is labelled "consistent with chance".',
-        'The Poisson tail treats the estimated expected count as known; '
-        'a large output count can make a modest rate difference look extreme, '
-        'so the null sample size is part of the report.',
+        'The decision p-value is a conditional binomial test of the observed count '
+        'against the null hits, which accounts for uncertainty in the estimated null rate. '
+        'The Poisson upper tail is also printed; it treats the expected count as known.',
+        'Readable means the scored quadgram is at least -6.20, the same readable range '
+        'the near-miss detector uses. A readable output is not a near-miss.',
         f'Null sample: shuffled ciphertext of the same page, same texts/modes/skips, '
         f'seed={seed}'
         + (f', null outputs scored={null_n}.' if null_n is not None else '.'),
@@ -275,9 +321,15 @@ def format_report(rows: Sequence[dict], n_tests: int, alpha: float = ALPHA,
             )
             if part.get('used_rate_upper_bound'):
                 lines.append(
-                    f"    {label}: null sample saw 0 hits; point expected count is 0. "
+                    f"    {label}: null sampling hit the cap with 0 hits; point expected count is 0. "
                     f"Significance uses the 95% upper bound on the null rate "
                     f"(expected_decision={format_expected(part.get('expected_decision'))})."
+                )
+            if part.get('cap_reached'):
+                lines.append(
+                    f"    {label}: null sample cap reached at n={part.get('null_n')} "
+                    f"with {part.get('null_hits')} hits "
+                    f"(minimum requested hits={part.get('min_null_hits')})."
                 )
             if part.get('underpowered'):
                 lines.append(

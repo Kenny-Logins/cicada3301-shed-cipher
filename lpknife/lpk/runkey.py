@@ -31,6 +31,7 @@ from .nearmiss import (
     _model_for,
     _sd_at,
     detect,
+    is_readable_quad,
 )
 from .nearmiss_stats import (
     add_counts,
@@ -412,7 +413,7 @@ def scan_near_misses(cipher, seps, key, modes=None, skips=None, stride=1,
                 n = plain.shape[1]
                 like = _english_like_mask(iocs, n, model)
                 garbled = np.isnan(quads) | (quads < GARBLED_QUAD)
-                readable = (~np.isnan(quads)) & (quads >= GARBLED_QUAD)
+                readable = (~np.isnan(quads)) & (quads >= GARBLED_QUAD)  # same rule as is_readable_quad
                 period_hit = _periodic_candidate_mask(plain, iocs, like, model)
                 cand = garbled & (like | period_hit)
                 counts['n'] += len(off)
@@ -462,16 +463,41 @@ def scan_near_misses(cipher, seps, key, modes=None, skips=None, stride=1,
     )
 
 
+def _numpy_decrypt(cipher, key, offset, mode, skip):
+    """One running-key decrypt as a numpy row, including copied skip runes."""
+    c = np.asarray(cipher, dtype=np.int16)
+    k = np.asarray(key, dtype=np.int16)
+    skip = parse_skip(skip)
+    mode = parse_mode(mode)
+    mask = _active_mask(c, skip)
+    active = c[mask]
+    window = k[int(offset):int(offset) + len(active)]
+    plain_active = apply_mode_arr(active, window, mode)
+    if skip is None:
+        return plain_active
+    plain = c.copy()
+    plain[mask] = plain_active
+    return plain
+
+
 def estimate_null_near_misses(cipher, keys, modes=None, skips=None, stride=1,
                               max_offsets=None, n_nulls=4096, seed=3301, page=None,
-                              seps=None):
-    """Score ``n_nulls`` decrypts of shuffled ciphertext against the same keys.
+                              seps=None, min_null_hits=20, nulls_max=262144,
+                              batch=4096):
+    """Adaptive shuffled-ciphertext null sample for one page.
 
-    Shuffling keeps the page's rune counts. Each trial draws a text, mode, skip
-    and offset from the same grid the real sweep uses. Returns flag counts.
+    ``n_nulls`` is the starting sample. Sampling continues in seeded batches
+    until the near-miss hit count reaches ``min_null_hits`` or the sample
+    reaches ``nulls_max``. ``min_null_hits=0`` keeps a fixed sample of
+    ``n_nulls``. Returns flag counts plus ``cap_reached``.
     """
     n_nulls = int(n_nulls or 0)
+    min_null_hits = max(0, int(min_null_hits or 0))
+    nulls_max = max(n_nulls, int(nulls_max or 0))
+    batch = max(1, int(batch or 1))
     counts = empty_counts()
+    counts.update(cap_reached=False, min_null_hits=min_null_hits, nulls_max=nulls_max,
+                  start_nulls=n_nulls)
     if n_nulls <= 0:
         return counts
     modes = parse_modes(modes)
@@ -482,11 +508,8 @@ def estimate_null_near_misses(cipher, keys, modes=None, skips=None, stride=1,
     key_list = [np.asarray(k, dtype=np.int16) for k in keys]
     if not key_list:
         return counts
-    # Precompute offset grids per skip so sampling matches the real sweep.
     page0 = None if not page else (page[0] if isinstance(page, (list, tuple)) else page)
     seps = seps if seps is not None else [''] * len(c0)
-    # Shuffle preserves rune counts, so the active length and offset grid for
-    # each skip/key pair stay the same. Build those grids once.
     grids = []
     for skip in skips:
         active_len = int(_active_mask(c0, skip).sum())
@@ -496,24 +519,36 @@ def estimate_null_near_misses(cipher, keys, modes=None, skips=None, stride=1,
                 grids.append((skip, key, offsets))
     if not grids:
         return counts
-    for _ in range(n_nulls):
+
+    def draw_one():
         shuffled = c0.copy()
         rng.shuffle(shuffled)
         skip, key, offsets = grids[int(rng.integers(0, len(grids)))]
         mode = modes[int(rng.integers(0, len(modes)))]
         offset = int(offsets[int(rng.integers(0, len(offsets)))])
-        plain = decrypt_running_key(shuffled, key, offset, mode, skip)
-        _seq, _text, info = _detect_plain_row(
-            plain, seps, page0,
-            float(_quad_scores(np.asarray(plain, dtype=np.int16)[None, :])[0]),
-        )
+        plain = _numpy_decrypt(shuffled, key, offset, mode, skip)
+        quad = float(_quad_scores(plain[None, :])[0])
+        _seq, _text, info = _detect_plain_row(plain, seps, page0, quad)
         counts['n'] += 1
-        quad = info.get('quad')
-        if quad is not None and quad >= GARBLED_QUAD:
+        if is_readable_quad(info.get('quad')):
             counts['readable'] += 1
         if info.get('near_miss'):
             counts['near_miss'] += 1
             counts[hint_bucket(info.get('hint_kind'))] += 1
+
+    target = n_nulls
+    while counts['n'] < target:
+        draw_one()
+        if counts['n'] < n_nulls:
+            continue
+        if min_null_hits <= 0 or counts['near_miss'] >= min_null_hits:
+            break
+        if counts['n'] >= nulls_max:
+            counts['cap_reached'] = True
+            break
+        target = min(nulls_max, counts['n'] + batch)
+    if min_null_hits > 0 and counts['near_miss'] < min_null_hits and counts['n'] >= nulls_max:
+        counts['cap_reached'] = True
     return counts
 
 
@@ -533,7 +568,7 @@ def brute_near_miss_count(cipher, seps, key, modes=None, skips=None, stride=1,
             for offset in offsets:
                 full = score_decrypt(c, seps, key, int(offset), mode, skip, page=page0)
                 counts['n'] += 1
-                if full.get('quad') is not None and full['quad'] >= GARBLED_QUAD:
+                if is_readable_quad(full.get('quad')):
                     counts['readable'] += 1
                 if full.get('near_miss'):
                     counts['near_miss'] += 1
@@ -544,7 +579,8 @@ def brute_near_miss_count(cipher, seps, key, modes=None, skips=None, stride=1,
 
 def sweep_pages(units, texts='all', modes=None, skips=None, stride=1, baseline=20,
                 seed=3301, continue_key=False, max_offsets=None, top=5, workers=1,
-                near_miss_top=20, near_miss_nulls=4096):
+                near_miss_top=20, near_miss_nulls=4096,
+                near_miss_min_null_hits=20, near_miss_nulls_max=262144):
     """Sweep library texts over page units.
 
     ``units`` is a list of dicts with pages, label, vals, seps.
@@ -596,6 +632,7 @@ def sweep_pages(units, texts='all', modes=None, skips=None, stride=1, baseline=2
             u['vals'], keys, modes=modes, skips=skips, stride=stride,
             max_offsets=max_offsets, n_nulls=near_miss_nulls, seed=page_seed,
             page=u['pages'], seps=u['seps'],
+            min_null_hits=near_miss_min_null_hits, nulls_max=near_miss_nulls_max,
         )
         for tr in text_reports:
             best = tr['best']
@@ -644,6 +681,8 @@ def sweep_pages(units, texts='all', modes=None, skips=None, stride=1, baseline=2
         per_second=(n_all / elapsed) if elapsed > 0 else float('inf'),
         near_miss_top=near_miss_top,
         near_miss_nulls=near_miss_nulls,
+        near_miss_min_null_hits=near_miss_min_null_hits,
+        near_miss_nulls_max=near_miss_nulls_max,
         near_miss_n_tests=n_tests,
         near_miss_totals=grand,
         near_miss_rows=report_rows,
