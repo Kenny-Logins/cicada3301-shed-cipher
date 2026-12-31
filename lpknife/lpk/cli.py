@@ -188,6 +188,8 @@ def main(argv=None):
     add_stack_parser(sub)
     from .crib_cli import add_crib_parsers
     add_crib_parsers(sub)
+    from .modelfit_cli import add_modelfit_parser
+    add_modelfit_parser(sub)
     a = ap.parse_args(argv)
     try:
         if a.cmd == 'list':
@@ -207,6 +209,11 @@ def main(argv=None):
         elif a.cmd == 'seqid':
             from .crib_cli import handle_seqid
             rc = handle_seqid(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'modelfit':
+            from .modelfit_cli import handle_modelfit
+            rc = handle_modelfit(a)
             if rc:
                 sys.exit(rc)
         elif a.cmd == 'ui':

@@ -45,7 +45,7 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `shed_cipher/shed_genre.py`, `shed_musical.py`, `shed_song.py` | Genre/vibe arrangements for the embedder |
 | `examples/` | Songs with `yougotitgreatjob` hidden in the notes (MP3, MIDI, score PDF) |
 | `data/` | `master.txt` (Liber Primus rune transcription), word list, `ngrams.npz`, `interconnectedness_notes.csv` (Jon's 942-note transcription) |
-| `lpknife/lpknife.py` | lpknife command line: `run`, `list`, `log`, `ui`, `wizard`, `selftest`, `replay`, `stack`, `crib`, `seqid` |
+| `lpknife/lpknife.py` | lpknife command line: `run`, `list`, `log`, `ui`, `wizard`, `selftest`, `replay`, `stack`, `crib`, `seqid`, `modelfit` |
 | `lpknife/tried_log.json` | Persistent tried-methods log shared by CLI (`--skip-tried`, `log`) and Workbench UI |
 | `lpknife/user_presets.json` | Server-side user-saved chain presets for the Workbench UI (separate from `tried_log.json`) |
 | `workbench/` | Local LPKnife Workbench web UI (`server.py`, `static/{index.html,style.css,app.js,logo.png}`) |
@@ -55,6 +55,8 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `lpknife/lpk/seqid.py` | Sequence identifier (`identify`); OEIS subset in `lpknife/data/` (CC BY-SA 4.0) |
 | `lpknife/stack_synth_test.py` | Tests for the per-loop skip stack |
 | `lpknife/crib_synth_test.py` | Tests for crib dragging, key forensics and seqid |
+| `lpknife/lpk/fingerprint.py`, `lpk/models.py`, `lpk/modelfit.py` | Cipher-model fit tests: fingerprints, synthetic cipher models, percentile/z fit |
+| `lpknife/modelfit_synth_test.py` | Tests for cipher-model fit |
 | `lpknife/presets/` | JSON presets |
 | `lpknife/plugins/` | Auto-loaded plugins, listed below |
 | `lpknife/plugins/example_plugin.py` | Template plugin (step `mirror_pairs`) |
@@ -146,6 +148,12 @@ python3 lpknife.py seqid 2 3 5 7 11 13 17
 python3 lpknife.py crib --pages 4 --crib WISDOM --include-solved
 python3 crib_synth_test.py                  # must end with: SYNTHETIC PASS
 
+# cipher-model fit tests (fingerprint + synthetic models; solved pages stay guarded)
+python3 lpknife.py modelfit --pages unsolved --samples 80 --seed 3301
+python3 lpknife.py modelfit --pages 37 --fingerprint-only
+python3 lpknife.py modelfit --pages unsolved --samples 80 --seed 3301 --leak-samples 24
+python3 modelfit_synth_test.py              # must end with: SYNTHETIC PASS
+
 # unwrap plugin (page 29 atbash, 761 at offset 935953 has a forward segment)
 python3 lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text --step "xor:file=761;offset=935953" --step unwrap_jpeg --log all
 python3 unwrap_synth_test.py                # must end with: SYNTHETIC PASS
@@ -203,7 +211,7 @@ With `fan=True` it returns a list of `(extra_params, Stream)`, one output per it
 All four must pass before any commit that touches code:
 
 ```bash
-cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 crib_synth_test.py
+cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 crib_synth_test.py && python3 modelfit_synth_test.py
 ```
 Also run `python3 workbench/test_overlay_export.py` from the repo root.
 
