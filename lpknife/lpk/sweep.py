@@ -7,7 +7,8 @@ from .score import scorer, MAGICS, BYTE_SYM, PRINTABLE, GP_LETTER, show, score
 from .steps_key import load_key_bytes
 from .data import LAT
 from .core import Stream
-from .nearmiss import detect, calibration, MIN_LEN
+from .nearmiss import detect, calibration, MIN_LEN, MIN_COL_LEN, MAX_PERIOD, is_readable, is_quad_pass
+from .nearmiss_stats import hint_bucket
 
 
 def _range(spec, noff):
@@ -33,6 +34,25 @@ def _ioc_candidate(ioc, n, alphabet):
     model = cal[alphabet]
     sd_r = model['random_window']['sd'] * (model['random_window']['n_ref'] / n) ** 0.5
     return (ioc - 1.0) >= 3.0 * (sd_r if sd_r else 1e-6)
+
+
+def _periodic_candidate(row, mod, alphabet):
+    """Keep leftover-polyalphabetic candidates whose overall IoC is still flat."""
+    n = len(row)
+    if n < MIN_LEN:
+        return False
+    for period in range(2, MAX_PERIOD + 1):
+        if n // period < MIN_COL_LEN:
+            continue
+        cols = [row[i::period] for i in range(period)]
+        vals = [_row_ioc(c, mod) for c in cols if len(c) > 1]
+        if not vals:
+            continue
+        col_ioc = sum(vals) / len(vals)
+        col_len = min(len(c) for c in cols)
+        if _ioc_candidate(col_ioc, col_len, alphabet):
+            return True
+    return False
 
 
 def _near_miss_stream(mod29, data):
@@ -75,6 +95,8 @@ def sweep(s, cfg):
     hits = {n: [] for n, m in MAGICS}
     best, runs = [], []
     near_misses, near_miss_count = [], 0
+    near_miss_poly = near_miss_other = 0
+    readable_count = quad_pass_count = 0
     near_cap = max(max_hits, 5000)
     chunk = max(1, 4_000_000 // L)
     for s0 in range(lo, hi, chunk):
@@ -127,13 +149,32 @@ def sweep(s, cfg):
         for i in range(len(out)):
             row = out[i]
             ioc = _row_ioc(row, mod)
+            if mod29:
+                letters = GP_LETTER[row.astype(np.int64)]
+                cheap_quad = scorer().quadgram(letters) if len(letters) >= 8 else None
+                if is_quad_pass(cheap_quad):
+                    quad_pass_count += 1
+                if is_readable(cheap_quad, n=L, ioc=ioc, alphabet='gp29'):
+                    readable_count += 1
+            else:
+                # Byte rows use score(), the same readable rule as every other path.
+                letters_b = [(int(c) - 65) if int(c) <= 90 else (int(c) - 97)
+                             for c in row if 65 <= int(c) <= 90 or 97 <= int(c) <= 122]
+                cheap_quad = scorer().quadgram(np.asarray(letters_b, dtype=np.int64)) if len(letters_b) >= 8 else None
+                if is_quad_pass(cheap_quad) or is_quad_pass(float(q[i])):
+                    scored_r = score(_near_miss_stream(False, row.astype(np.uint8).tobytes()))
+                    if scored_r.get('quad_pass'):
+                        quad_pass_count += 1
+                    if scored_r.get('readable'):
+                        readable_count += 1
             # Letter-like XOR outputs can flag on the latin26 path even when byte IoC is ordinary.
             if not mod29:
                 letters = [int(c) for c in row if 65 <= int(c) <= 90 or 97 <= int(c) <= 122]
                 letterish = len(letters) >= MIN_LEN and len(set((c - 65) if c <= 90 else (c - 97) for c in letters)) >= 12
             else:
                 letterish = False
-            if not letterish and not _ioc_candidate(ioc, L if mod29 else L, alphabet):
+            if (not letterish and not _ioc_candidate(ioc, L if mod29 else L, alphabet)
+                    and not (mod29 and _periodic_candidate(row, mod, alphabet))):
                 continue
             payload = row.astype(np.uint8).tobytes() if not mod29 else bytes(int(v) & 0xFF for v in row)
             stream_i = _near_miss_stream(mod29, payload if not mod29 else [int(v) for v in row])
@@ -141,6 +182,10 @@ def sweep(s, cfg):
             info = detect(stream_i, sc)
             if info.get('near_miss'):
                 near_miss_count += 1
+                if hint_bucket(info.get('hint_kind')) == 'polyalphabetic':
+                    near_miss_poly += 1
+                else:
+                    near_miss_other += 1
                 if len(near_misses) < near_cap:
                     shown = (dict(text=''.join(LAT[int(v)] for v in row), hex=payload.hex())
                              if mod29 else dict(text=show(payload), hex=payload.hex()))
@@ -170,8 +215,12 @@ def sweep(s, cfg):
         scored = score(stream_i)
         row['near_miss'] = bool(scored.get('near_miss'))
         row['near_miss_info'] = scored.get('near_miss_info') or {}
+        row['readable'] = bool(scored.get('readable'))
+        row['quad_pass'] = bool(scored.get('quad_pass'))
         best_rows.append(row)
     return dict(key=cfg['key'], op=op, offsets=[lo, hi], length=L, magic=magic,
                 best_english=best_rows,
                 longest_printable=[dict(run=r, offset=o, **fmt(d)) for r, o, d in sorted(runs, reverse=True)],
-                near_miss_count=near_miss_count, near_miss_kept=len(near_misses), near_misses=near_misses)
+                near_miss_count=near_miss_count, near_miss_kept=len(near_misses), near_misses=near_misses,
+                near_miss_polyalphabetic=near_miss_poly, near_miss_other=near_miss_other,
+                readable_count=readable_count, quad_pass_count=quad_pass_count)

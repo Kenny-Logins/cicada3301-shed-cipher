@@ -64,7 +64,9 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `lpknife/search_synth_test.py` | Tests for unknown-key search |
 | `lpknife/runkey_texts/` | Public-domain running-key texts; drop a `.txt` to add one |
 | `lpknife/lpk/runkey.py`, `runkey_lib.py`, `continue_key.py`, `cluster.py` | Running-key sweep, library, cross-page continuation, page clustering |
+| `lpknife/lpk/nearmiss_stats.py` | Near-miss counts, null expected counts, Poisson/Bonferroni comparison |
 | `lpknife/runkey_synth_test.py` | Tests for running keys, continuation and clustering |
+| `lpknife/nearmiss_count_synth_test.py` | Tests for near-miss counts, chance expectation and the solved-page guard |
 | `lpknife/presets/` | JSON presets |
 | `lpknife/plugins/` | Auto-loaded plugins, listed below |
 | `lpknife/plugins/example_plugin.py` | Template plugin (step `mirror_pairs`) |
@@ -170,9 +172,11 @@ python3 search_synth_test.py                # must end with: SYNTHETIC PASS
 # running-key library, continuation, clustering
 python3 lpknife.py runkey --list
 python3 lpknife.py runkey --pages 37 --texts liber_al --modes sub --skip none --baseline 4 --stride 20
+python3 lpknife.py runkey --pages 69 --texts kjv_genesis --baseline 0 --near-miss-top 20 --near-miss-nulls 4096 --near-miss-min-null-hits 20 --near-miss-nulls-max 262144 --seed 3301
 python3 lpknife.py cluster --pages unsolved
 python3 lpknife.py run --pages 16+17 --continue-key --step "vigenere:key=DIVINITY;op=sub"
 python3 runkey_synth_test.py                # must end with: SYNTHETIC PASS
+python3 nearmiss_count_synth_test.py        # must end with: SYNTHETIC PASS
 
 # unwrap plugin (page 29 atbash, 761 at offset 935953 has a forward segment)
 python3 lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text --step "xor:file=761;offset=935953" --step unwrap_jpeg --log all
@@ -206,6 +210,10 @@ Large runs ask first; `--dry-run` prints the estimate, `--yes` skips the questio
 
 **Near-miss flag.** Every scored output is checked for garbled text (quad below −6.20) whose IoC still looks English. Matching rows are tagged `NEAR-MISS ioc=…` with a hint (`transposition`, `substitution`, or `polyalphabetic`). The English band is calibrated from solved Liber Primus plaintext and Gutenberg letter counts; that calibration is not a scan of solved pages, and the solved-page guard is unchanged. Length below 50 is not flagged. Bits are packed, hex is decoded, and non-letter bytes use byte-level IoC/entropy against an English-ASCII calibration. Offset sweeps (`--sweep`) are scored the same way. `--near-miss` prints every flagged output in full; the run always prints the count. Nothing is dropped. Workbench results show the same badge and a **Near-misses only** filter. The CLI and Workbench share `lpk.engine.execute_and_score`.
 
+**Readable.** `score()`, the near-miss detector, `--sweep`, `runkey`, `stack` and `search` all use `lpk.nearmiss.is_readable`. Length ≥ 100: quad ≥ −6.20 **and** English-like IoC (`|z_english| ≤ 3` and `z_random ≥ 3`). Length 50–99: the same IoC gate **and** quad ≥ −6.10. Length < 50: the length-aware quad threshold in `lpk.nearmiss` (calibrated so random streams of that length pass < 1e-4). `quad_pass` is the separate quad-only count (quad ≥ −6.20). A readable output is not a near-miss.
+
+**Running-key near-miss counts.** `runkey` counts every near-miss per page, text, mode and skip, split into polyalphabetic vs other. `--near-miss-top N` (default 20; 0 = all) prints and saves that many flagged decrypts in full. `--near-miss-nulls N` (default 4096; 0 = skip) is the starting shuffled-ciphertext sample **per (mode, skip) variant**. Each variant uses that exact mode and skip handling. Sampling continues until `--near-miss-min-null-hits` (default 20) or `--near-miss-nulls-max` (default 262144), seed `--seed` (default 3301). The `all` row expected count is the sum of the per-variant expected counts. The all-row decision is a parametric bootstrap over each variant's own Beta posterior, not a pooled binomial. The table reports observed count, expected count, ratio, raw p-value, and Bonferroni-corrected p-value. Bonferroni covers every page/text pair, every mode/skip variant, and the combined all row (alpha 0.05). Labels are `consistent with chance` or `above chance`. If the cap is reached with 0 null hits, the 95% upper-bound logic is kept and the report says the cap was reached. `--out` writes `near_miss_report.json` and `near_miss_report.tsv`. Motivation: page 69 × KJV Genesis printed one near-miss while 259 of 848,307 outputs were flagged. See `lpknife/README.md`.
+
 ## Adding an lpknife step or plugin
 
 Drop a `.py` file in `lpknife/plugins/`. Every `*.py` there not starting with `_` is imported automatically.
@@ -231,7 +239,7 @@ With `fan=True` it returns a list of `(extra_params, Stream)`, one output per it
 All of these must pass before any commit that touches code:
 
 ```bash
-cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 crib_synth_test.py && python3 modelfit_synth_test.py && python3 search_synth_test.py && python3 runkey_synth_test.py
+cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 crib_synth_test.py && python3 modelfit_synth_test.py && python3 search_synth_test.py && python3 runkey_synth_test.py && python3 nearmiss_count_synth_test.py
 ```
 Also run `python3 workbench/test_overlay_export.py` from the repo root.
 
