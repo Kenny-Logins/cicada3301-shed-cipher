@@ -41,7 +41,9 @@ def listing(what, name, include_solved=False):
         print('quad = English four-letter score over letters only; qstrict = same but non-letters count against;\n'
               'words = total length of dictionary words; cribs = Cicada vocabulary; printable; ioc (1.0 = random);\n'
               'low_entropy; magic = file signatures at any position (longer signatures weigh more).\n'
-              'near-miss = garbled text whose IoC still looks English (hint only; nothing is dropped).')
+              'near-miss = garbled text whose IoC still looks English (hint only; nothing is dropped).\n'
+              'Bits, hex and raw bytes are scored too: bits are packed, hex is decoded, then letter IoC\n'
+              'or byte-level IoC/entropy is compared with an English-ASCII calibration.')
         print('File signatures: ' + ', '.join(n for n, _ in MAGICS))
     elif what == 'pages':
         nums = select_pages(name or 'all', include_solved=include_solved)
@@ -142,14 +144,14 @@ def main(argv=None):
     r.add_argument('--sweep', help='key(s) to sweep at every offset: 761,interconnectedness,path')
     r.add_argument('--sweep-op', choices=('xor', 'add', 'sub', 'mod29_sub', 'mod29_add'))
     r.add_argument('--sweep-offsets', help='all or start:end')
-    r.add_argument('--max-hits', type=int, help='stored hits per signature in a sweep (counts are always complete)')
+    r.add_argument('--max-hits', type=int, help='stored hits per signature in a sweep (counts are always complete; near-miss offsets use the same cap, at least 5000)')
     r.add_argument('--skip-tried', action='store_true', default=None, help='skip recipes already logged as dead in tried_log.json')
     r.add_argument('--no-log-tried', action='store_true', help='do not write this run to tried_log.json')
     r.add_argument('--tried-log', help='path to tried_log.json (default: lpknife/tried_log.json)')
     r.add_argument('--yes', action='store_true', help='do not ask before a large run')
     r.add_argument('--dry-run', action='store_true', help='show the size estimate only')
     r.add_argument('--near-miss', action='store_true', dest='near_miss',
-                   help='print every near-miss output in full (garbled text with English-like IoC)')
+                   help='print every near-miss output in full (garbled text with English-like IoC; also applies to --sweep)')
     r.add_argument('--continue-key', action='store_true', dest='continue_key',
                    help='continue keyed steps across the selected pages in order instead of restarting each page')
 

@@ -1,8 +1,8 @@
 """Run a configuration: estimate, confirm, scan, control shuffles, logs, summary, replay."""
 import os, sys, json, time, random, heapq, itertools
 from . import data
-from .core import Stream, compile_steps, combos, execute, load_all
-from .score import score, METRICS
+from .core import Stream, compile_steps, combos, execute, load_all, apply_step
+from .score import score, METRICS, views
 from . import sweep as sweepmod
 from .tried import TriedLog, canonical_recipe, recipe_hash
 from .nearmiss import tag as near_miss_tag, format_info as near_miss_format
@@ -53,6 +53,140 @@ def units(c):
             label = str(g[0]) if len(g) == 1 else ('+'.join(map(str, g)) if len(g) <= 6 else f'{g[0]}-{g[-1]} ({len(g)} pages joined)')
             out.append(dict(pages=g, label=label, vals=vals, seps=seps))
     return out
+
+
+def selection_text(items):
+    """Rune Select items [{'page': p, 'n': n}] -> rune text.
+
+    Original separators stay between neighbouring runes on the same page;
+    '-' joins non-neighbours; '&' marks a page change.
+    """
+    raw_pages = data.pages()
+    cache = {}
+    out = []
+    prev = None
+    for it in items:
+        p = int(it['page']); n = int(it['n'])
+        if p not in raw_pages:
+            raise ValueError(f'page {p} has no transcription')
+        if p not in cache:
+            cache[p] = data.parse_runes(raw_pages[p])
+        vals, seps = cache[p][0], cache[p][1]
+        if not 1 <= n <= len(vals):
+            raise ValueError(f'page {p} has no rune #{n}')
+        if prev is not None:
+            pp, pn = prev
+            if pp != p:
+                out.append('&')
+            elif n == pn + 1:
+                out.append(seps[pn - 1] if pn - 1 < len(seps) else '')
+            else:
+                out.append('-')
+        out.append(data.RUNES[vals[n - 1]])
+        prev = (p, n)
+    return ''.join(out)
+
+
+def units_from_selection(items, include_solved=False):
+    """Custom rune selection -> (units, excluded solved pages, selection text or None).
+
+    Solved pages in the selection are dropped unless include_solved is True.
+    """
+    if not isinstance(items, list):
+        raise ValueError('input_items must be a list of {page, n}')
+    src_pages = sorted({int(it['page']) for it in items})
+    kept_pages, excluded = data.filter_solved(src_pages, include_solved)
+    if excluded:
+        print(data.solved_notice(excluded), file=sys.stderr, flush=True)
+    kept_items = [it for it in items if int(it['page']) in kept_pages]
+    if not kept_items:
+        return [], excluded, None
+    text = selection_text(kept_items)
+    vals, seps, _, _ = data.parse_runes(text)
+    unit = dict(pages=kept_pages, label='selection', vals=vals, seps=seps, custom=True)
+    return [unit], excluded, text
+
+
+def _as_pipelines(pipelines):
+    if not pipelines:
+        return [dict(name='run', steps=[])]
+    if isinstance(pipelines[0], dict) and 'steps' in pipelines[0]:
+        return [dict(name=p.get('name', f'p{i}'), steps=p['steps']) for i, p in enumerate(pipelines)]
+    return [dict(name='run', steps=list(pipelines))]
+
+
+def trace_pipeline(compiled, start):
+    """Per-step views of one compiled chain. Fan-out steps keep the first output, as the Workbench did."""
+    cur = start
+    trace = [dict(index=0, step='input', kind=cur.kind, length=len(cur.data), text=views(cur)[0])]
+    for idx, (sd, grid) in enumerate(compiled, 1):
+        params = {k: v[0] for k, v in grid.items()}
+        try:
+            outs = apply_step(sd, cur, params)
+            cur = outs[0][1] if outs else cur
+            trace.append(dict(index=idx, step=sd.name, params=params, kind=cur.kind,
+                              length=len(cur.data), text=views(cur)[0]))
+        except Exception as exc:
+            trace.append(dict(index=idx, step=sd.name, error=str(exc)))
+            break
+    return trace
+
+
+def execute_and_score(units, pipelines, *, min_word=4, letters=None, skip_hashes=None,
+                      recipe_kw=None, shuffle_seed=None, errors=None, traces=False):
+    """Execute pipelines on units and score every output.
+
+    Pure with respect to run folders and the tried log: it neither writes nor reads them.
+    skip_hashes, when given, drops matching recipe hashes (skip-tried). Custom rune
+    selections and per-step traces are supported so the CLI and the Workbench share this path.
+
+    Returns dict(rows, errors, skipped, skipped_hashes, traces).
+    Each row has key, pages, unit, pipeline, steps, stream, scores, recipe, hash.
+    """
+    load_all()
+    errors = errors if errors is not None else {}
+    recipe_kw = recipe_kw or {}
+    pipes = _as_pipelines(pipelines)
+    compiled = [(p, compile_steps(p['steps'])) for p in pipes]
+    skip_hashes = skip_hashes or set()
+    rows, skipped_hashes = [], []
+    skipped = 0
+    n_combos = sum(combos(comp) for _, comp in compiled)
+    want_trace = bool(traces) and len(units) == 1 and n_combos == 1
+    trace = None
+    for u in units:
+        vals = u['vals']
+        if shuffle_seed is not None:
+            vals = vals[:]
+            random.Random(shuffle_seed).shuffle(vals)
+        start = Stream('num', vals, mod=29, seps=u['seps'], tag='rune',
+                       page=(u['pages'][0] if u['pages'] else None))
+        if want_trace and compiled:
+            trace = trace_pipeline(compiled[0][1], start)
+            if trace:
+                trace[0]['step'] = f"Page {u.get('label', '')} (input runes)"
+        for pi, (p, comp) in enumerate(compiled):
+            for k, (steps, out) in enumerate(execute(comp, start, errors)):
+                crec = canonical_recipe(
+                    u['pages'], steps,
+                    runes=recipe_kw.get('runes'), lines=recipe_kw.get('lines'),
+                    section=recipe_kw.get('section'), letters=recipe_kw.get('letters', letters),
+                    concat=recipe_kw.get('concat'),
+                )
+                h = recipe_hash(crec)
+                if skip_hashes and h in skip_hashes:
+                    skipped += 1
+                    skipped_hashes.append(h)
+                    continue
+                sc = score(out, min_word, letters)
+                rows.append(dict(
+                    key=(u['label'], pi, k), pages=u['pages'], unit=u['label'],
+                    pipeline=p['name'], steps=steps, stream=out, scores=sc,
+                    recipe=crec, hash=h,
+                ))
+    if want_trace and len(rows) != 1:
+        trace = None
+    return dict(rows=rows, errors=errors, skipped=skipped, skipped_hashes=skipped_hashes, traces=trace)
 
 
 def estimate(c, us):
@@ -133,21 +267,23 @@ def _job(args):
     c, u, seed, dead = args
     load_all()
     errors = {}
+    scored = execute_and_score(
+        [u], c['pipelines'],
+        min_word=c['min_word'], letters=c.get('letters'),
+        skip_hashes=dead if seed is None else None,
+        recipe_kw=dict(runes=c.get('runes'), lines=c.get('lines'),
+                       section=c.get('section'), letters=c.get('letters'),
+                       concat=c.get('concat')),
+        shuffle_seed=seed, errors=errors,
+    )
     out = []
-    skipped = 0
-    for key, pname, steps, stream in unit_records(c, u, errors, seed):
-        if seed is None and dead:
-            rec = canonical_recipe(u['pages'], steps, runes=c.get('runes'), lines=c.get('lines'),
-                                   section=c.get('section'), letters=c.get('letters'), concat=c.get('concat'))
-            if recipe_hash(rec) in dead:
-                skipped += 1
-                continue
-        sc = score(stream, c['min_word'], c.get('letters'))
-        if seed is None:
-            out.append((key, pname, steps, sc))
-        else:
-            out.append((key, {m: _metric(sc, m) for m in METRICS}))
-    return u, out, errors, skipped
+    if seed is None:
+        for row in scored['rows']:
+            out.append((row['key'], row['pipeline'], row['steps'], row['scores']))
+    else:
+        for row in scored['rows']:
+            out.append((row['key'], {m: _metric(row['scores'], m) for m in METRICS}))
+    return u, out, scored['errors'], scored['skipped']
 
 
 def _map(c, jobs):
@@ -364,6 +500,8 @@ def run_sweep(c, us, outdir, quiet):
     log = Capped(os.path.join(outdir, 'sweep.jsonl'), c['max_log_mb'])
     md = [f"# lpknife sweep: {c['name']}", '', 'Counts are complete. Stored hits per signature are limited by max_hits; chance figures are information only.', '']
     errors, rid = {}, 0
+    near_misses = []
+    near_miss_count = 0
     for u in us:
         for key, pname, steps, stream in unit_records(c, u, errors):
             for cfg in sweep_cfgs(c):
@@ -373,8 +511,15 @@ def run_sweep(c, us, outdir, quiet):
                     errors[str(e)] = errors.get(str(e), 0) + 1
                     continue
                 rid += 1
-                log.add(dict(id=rid, pages=u['pages'], unit=u['label'], pipeline=pname, steps=steps, sweep=cfg, **res))
+                rec = dict(id=rid, pages=u['pages'], unit=u['label'], pipeline=pname, steps=steps, sweep=cfg, **res)
+                log.add(rec)
+                n_nm = int(res.get('near_miss_count') or 0)
+                near_miss_count += n_nm
+                for hit in res.get('near_misses') or []:
+                    near_misses.append(dict(hit, id=rid, pages=u['pages'], unit=u['label'],
+                                            pipeline=pname, steps=steps, sweep=cfg))
                 md += [f"## #{rid} page {u['label']} {chain(steps)} {res['op']} {res['key']} offsets {res['offsets'][0]}:{res['offsets'][1]} ({res['length']} bytes)", '',
+                       f"Near-misses: {n_nm} (garbled output with English-like IoC; hint only, nothing dropped).",
                        '| signature | found (any position) | expected by chance |', '|---|---|---|']
                 md += [f"| {n} | {v['count']:,} | {v['expected_by_chance']:.3g} |" for n, v in res['magic'].items() if v['count']]
                 for n, v in res['magic'].items():
@@ -385,6 +530,17 @@ def run_sweep(c, us, outdir, quiet):
                 md += ['', 'Best English-like outputs:', '~~~']
                 md += [f"offset {x['offset']} score {x['score']:.3f}\n{x['text']}\n{x['hex']}" for x in res['best_english'][:5]]
                 md += ['~~~']
+                stored_nm = res.get('near_misses') or []
+                if stored_nm:
+                    kept = res.get('near_miss_kept', len(stored_nm))
+                    md += ['', f"Near-miss offsets: {n_nm} found, {kept} stored in sweep.jsonl (full text and hex)", '~~~']
+                    show = stored_nm if (c.get('near_miss') or len(stored_nm) <= 10) else stored_nm[:10]
+                    for h in show:
+                        info = h.get('near_miss_info') or {}
+                        md += [f"offset {h['offset']} {near_miss_tag(h)}\n{h['text']}\n{h['hex']}"]
+                        if info.get('hint'):
+                            md += [f"hint: {info['hint']}"]
+                    md += ['~~~']
                 if res['longest_printable']:
                     md += ['Longest printable runs:', '~~~']
                     md += [f"offset {x['offset']} run {x['run']}\n{x['text']}\n{x['hex']}" for x in res['longest_printable'][:5]]
@@ -397,13 +553,23 @@ def run_sweep(c, us, outdir, quiet):
                     if first:
                         print('signature hits [name, key offset, position] (all stored ones are in sweep.jsonl):', first)
                     print(f"page {u['label']} {chain(steps)} {res['op']} {res['key']}: signatures {found}\n  best offset {b['offset']} score {b['score']:.3f}\n  text {b['text']}\n  hex  {b['hex']}")
+                    print(f"  Near-misses: {n_nm}")
+                    if stored_nm and (c.get('near_miss') or n_nm <= 10):
+                        for h in stored_nm:
+                            print(f"  offset {h['offset']} {near_miss_tag(h)}\n  text {h['text']}\n  hex  {h['hex']}")
+                    elif stored_nm:
+                        print('  Pass --near-miss to print every stored near-miss sweep output in full. First 10:')
+                        for h in stored_nm[:10]:
+                            print(f"  offset {h['offset']} {near_miss_tag(h)}\n  text {h['text']}\n  hex  {h['hex']}")
+    md.insert(3, f"Near-misses: {near_miss_count} (garbled output with English-like IoC; hint only, nothing dropped).")
     if errors:
         md += ['## Errors'] + [f'- {k} (x{v})' for k, v in errors.items()]
         print('errors:', errors)
     open(os.path.join(outdir, 'summary.md'), 'w', encoding='utf-8').write('\n'.join(md) + '\n')
     if not quiet:
+        print(f'\nNear-misses: {near_miss_count} (garbled output with English-like IoC; hint only, nothing dropped)')
         print(f'\n{rid} sweeps. Folder: {outdir}' + (f'  ({log.omitted} not logged: size cap)' if log.omitted else ''))
-    return dict(dir=outdir, n=rid, errors=errors)
+    return dict(dir=outdir, n=rid, errors=errors, near_misses=near_misses, near_miss_count=near_miss_count)
 
 
 def replay(rundir, rid, include_solved=False):

@@ -8,6 +8,7 @@ Pick pages, chain steps in the order you want, scan any setting over a list or r
     cd lpknife
     python lpknife.py selftest # solved pages must come out rank 1
     python lpknife.py wizard   # menu driven, saves your choices as a preset
+    python ../run_all_tests.py # selftest plus every *_synth_test.py and test_*.py
 
 The wordlist, quadgram table and master.txt are read from ../data (the repo's data folder), or set LPKNIFE_DATA.
 The MP3 key files are in lpknife/audio/ (761.MP3 and Interconnectedness.mp3; or set LPKNIFE_AUDIO). Their sha256 is checked before use.
@@ -213,12 +214,14 @@ The English IoC band is measured, not guessed:
 
 A flag requires length at least 50, IoC at least 3 random-spreads above 1.0, IoC within 3 English spreads of the calibrated mean, and a poor quadgram score. Readable English is not a near-miss. Each flagged row also reports `z_random` and `z_english`. Hints (labelled as hints): matching unigrams → transposition; English-like IoC with a mismatched labelled profile → substitution or shift; English-like IoC by column at a small period → leftover polyalphabetic layer.
 
+Bits, hex and raw bytes are covered where that is meaningful. Bit streams are packed to bytes and hex is decoded first. If the payload is letter-like, the Latin detector runs on those letters. Otherwise byte-level IoC and entropy are compared with an English-ASCII calibration measured from solved-page Latin (and Gutenberg letter counts mapped onto A–Z bytes). Offset sweeps (`--sweep`) score every candidate offset the same way and report `Near-misses: N`; `--near-miss` prints the stored sweep hits in full.
+
 ```bash
 python3 lpknife.py run --pages 37 --step reverse --near-miss
 python3 lpknife.py log list --near-miss
 ```
 
-Every run prints `Near-misses: N`. `--near-miss` prints every flagged output in full. `results.jsonl`, `summary.md` and `replay` carry the same tag. Near-miss recipes are also written to the tried log with `near_miss: true`, distinct from LEAD/DEAD; the verdict is unchanged. Using solved pages as calibration data does not change the solved-page guard: solved master pages 1–15, 72 and 73 stay excluded from runs unless `--include-solved` is passed.
+Every run prints `Near-misses: N`. `--near-miss` prints every flagged output in full. `results.jsonl`, `sweep.jsonl`, `summary.md` and `replay` carry the same tag. Near-miss recipes are also written to the tried log with `near_miss: true`, distinct from LEAD/DEAD; the verdict is unchanged. Using solved pages as calibration data does not change the solved-page guard: solved master pages 1–15, 72 and 73 stay excluded from runs unless `--include-solved` is passed.
 
 Composer plausibility: a good candidate is a method a composer or puzzle maker could actually use to hide the message, and that
 a solver could reasonably find from clues. A long stack of arbitrary steps that only works with one odd setting is worth less
