@@ -311,6 +311,8 @@ report = run_modelfit(pages='unsolved', samples=80, seed=3301)
 
 `--plaintext solved|words|both` chooses the English source (`solved` = decrypted solved-page plaintext; `words` = `data/american-english` transliterated with `key_to_indices`). `--step` adds a chain model that applies those LPKnife steps to the plaintext as the encipher. `--per-page` fits every selected page as well as the pooled corpus. `--out DIR` writes `modelfit.json` and `modelfit.txt`.
 
+Doublet-avoiding models start from OTP, prime, totient or ciphertext-autokey streams and then apply collision skip, collision increment (+1 or a random nonzero shift), or forbidden-key generation. Partial versions leak a would-be doublet with probability `leak`; `--leak-samples` sweeps the leak grid and estimates the best-fitting leak. Playfair-style no-double digrams and Enigma-style derangements are included as literature comparisons (Playfair: Wikipedia / Army polygraphic manual; Enigma: reflector never maps a letter to itself). The report also lists every surviving doublet with neighbours, separators and boundaries, null tests, and near-doublet rates (difference ±1 and lag-2 equality). `--fingerprint-only` still prints the anatomy. `--no-leak-sweep` skips the leak search.
+
 ## Adding your own step
 
 Drop a .py file in plugins/ (see plugins/example_plugin.py):

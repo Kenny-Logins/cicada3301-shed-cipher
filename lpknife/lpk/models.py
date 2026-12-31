@@ -451,6 +451,8 @@ def default_model_names(vigenere_max_period: int = 12) -> List[str]:
         'autokey_plain_sub', 'autokey_plain_add', 'autokey_plain_beaufort',
         'running_key', 'prime_stream', 'totient_stream', 'stack', 'otp',
     ]
+    from .doublet_models import doublet_model_names
+    names += doublet_model_names()
     return names
 
 
@@ -464,3 +466,5 @@ def generate_ciphertext(model_name: str, plain: Sequence[int], rng: random.Rando
 
 # Register default Vigenère periods at import so list_models() is populated.
 register_vigenere_periods(12)
+from .doublet_models import register_doublet_models
+register_doublet_models()

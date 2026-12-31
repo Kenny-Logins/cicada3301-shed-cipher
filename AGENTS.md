@@ -142,6 +142,7 @@ python3 stack_synth_test.py                 # must end with: SYNTHETIC PASS
 # cipher-model fit tests (fingerprint + synthetic models; solved pages stay guarded)
 python3 lpknife.py modelfit --pages unsolved --samples 80 --seed 3301
 python3 lpknife.py modelfit --pages 37 --fingerprint-only
+python3 lpknife.py modelfit --pages unsolved --samples 80 --seed 3301 --leak-samples 24
 python3 modelfit_synth_test.py              # must end with: SYNTHETIC PASS
 
 # unwrap plugin (page 29 atbash, 761 at offset 935953 has a forward segment)

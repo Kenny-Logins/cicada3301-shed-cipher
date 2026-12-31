@@ -38,6 +38,8 @@ from .models import (
     register_vigenere_periods,
     sample_plaintext,
 )
+from .doublet_anatomy import analyse_doublets, format_anatomy
+from .doublet_models import estimate_leak_rates, format_leak_report, make_leak_model
 
 # Two-sided tail used to flag a key feature the model cannot reproduce.
 REJECT_PERCENTILE = 0.025
@@ -280,12 +282,17 @@ def fit_models(units: Sequence[dict], models: Optional[Sequence[str]] = None,
 def run_modelfit(pages='unsolved', concat=False, runes=None, lines=None, section=None,
                  include_solved=False, samples=80, seed=3301, plaintext_source='both',
                  vigenere_max_period=12, models=None, chain_steps=None,
-                 per_page=False, fingerprint_only=False) -> dict:
+                 per_page=False, fingerprint_only=False, leak_samples=24,
+                 leak_sweep=True) -> dict:
     t0 = time.time()
     units, err = load_real_units(pages, concat, runes, lines, section, include_solved)
     if err or not units:
         return dict(ok=False, error=err or no_pages_message(pages), units=[])
     fps = fingerprint_units(units)
+    page_nums = []
+    for u in units:
+        page_nums.extend(u['pages'])
+    anatomy = analyse_doublets(page_nums, include_solved=include_solved)
     report = dict(
         ok=True,
         pages=pages,
@@ -293,6 +300,7 @@ def run_modelfit(pages='unsolved', concat=False, runes=None, lines=None, section
         concat=bool(concat),
         units=[dict(label=u['label'], pages=u['pages'], n=len(u['runes'])) for u in units],
         fingerprints=fps,
+        doublet_anatomy=anatomy,
         corpus=corpus_info(plaintext_source),
         statistics=list_statistics(),
         seed=int(seed),
@@ -302,8 +310,29 @@ def run_modelfit(pages='unsolved', concat=False, runes=None, lines=None, section
     if fingerprint_only:
         report['elapsed_s'] = time.time() - t0
         return report
+    names = list(models) if models else default_model_names(vigenere_max_period)
+    leak_est = None
+    if leak_sweep:
+        observed = fps['pooled']['statistics']['doublets']['rate']
+        leak_est = estimate_leak_rates(
+            units, observed, samples=int(leak_samples), seed=seed,
+            plaintext_source=plaintext_source,
+        )
+        report['leak_estimate'] = leak_est
+        # Fit each family at its best leak, plus the overall best, as extra models.
+        extra = []
+        for fam in leak_est['families']:
+            mname = f"{fam['base']}_{fam['rule']}_bestleak"
+            register_model(
+                mname, make_leak_model(fam['base'], fam['rule'], fam['best_leak']),
+                family='doublet_avoid_bestleak',
+                doc=f"best-leak {fam['base']} {fam['rule']} leak={fam['best_leak']}",
+            )
+            extra.append(mname)
+        if models is None:
+            names = names + extra
     pooled_fit = fit_models(
-        units, models=models, samples=samples, seed=seed,
+        units, models=names, samples=samples, seed=seed,
         plaintext_source=plaintext_source, vigenere_max_period=vigenere_max_period,
         chain_steps=chain_steps, real_fp=fps['pooled'],
     )
@@ -398,6 +427,9 @@ def format_report(report: dict) -> str:
     lines.append(format_fingerprint(report['fingerprints']['pooled'], title='unsolved corpus pooled'
                                     if report['pages'] in ('unsolved', '16-71') else 'pooled'))
     lines.append('')
+    if report.get('doublet_anatomy'):
+        lines.append(format_anatomy(report['doublet_anatomy']))
+        lines.append('')
     lines.append('=== Per-page fingerprints ===')
     for row in report['fingerprints']['per_page']:
         lines.append(format_fingerprint(row['fingerprint'], title=f"page {row['label']}"))
@@ -406,6 +438,9 @@ def format_report(report: dict) -> str:
         lines.append('=== Model fit on the pooled corpus ===')
         lines.append(format_fit_table(report['pooled_fit']))
         lines.append('')
+        if report.get('leak_estimate'):
+            lines.append(format_leak_report(report['leak_estimate']))
+            lines.append('')
         lines.append('=== Full numbers for every model ===')
         for row in report['pooled_fit']['models']:
             lines.append(format_model_detail(row))

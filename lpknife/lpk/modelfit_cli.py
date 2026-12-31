@@ -37,6 +37,10 @@ def add_modelfit_parser(sub):
                    help='also fit every selected page, not only the pooled corpus')
     p.add_argument('--fingerprint-only', action='store_true', dest='fingerprint_only',
                    help='print fingerprints and skip model simulation')
+    p.add_argument('--leak-samples', type=int, default=24, dest='leak_samples',
+                   help='samples per leak value when estimating the best leak rate')
+    p.add_argument('--no-leak-sweep', action='store_true', dest='no_leak_sweep',
+                   help='skip the leak-rate sweep and best-leak models')
     p.add_argument('--out', help='write modelfit.json and modelfit.txt under this folder')
     return p
 
@@ -60,6 +64,8 @@ def handle_modelfit(a):
         chain_steps=a.step,
         per_page=bool(a.per_page),
         fingerprint_only=bool(a.fingerprint_only),
+        leak_samples=int(a.leak_samples),
+        leak_sweep=not bool(a.no_leak_sweep),
     )
     if not report.get('ok'):
         print(report.get('error') or 'nothing was run', file=sys.stderr)

@@ -195,19 +195,19 @@ check('(g) a LPKnife chain can be used as a model',
       and all(r['comparison']['fit'] is not None for r in chain_fit['models']))
 
 rep = run_modelfit(pages='37', samples=6, seed=3301, models=['otp', 'vigenere_p1'],
-                   fingerprint_only=False, plaintext_source='solved')
+                   fingerprint_only=False, plaintext_source='solved', leak_sweep=False)
 check('(g) run_modelfit on page 37 returns fingerprints and a fit table',
       rep.get('ok') and rep['fingerprints']['pooled']['n'] == len(page37)
       and len(rep['pooled_fit']['models']) == 2)
 
-rep_guard = run_modelfit(pages='4', samples=2, seed=1, models=['otp'])
+rep_guard = run_modelfit(pages='4', samples=2, seed=1, models=['otp'], leak_sweep=False)
 check('(g) run_modelfit refuses solved page 4 by default', rep_guard.get('ok') is False)
 
 with tempfile.TemporaryDirectory() as td:
     proc = subprocess.run(
         [sys.executable, os.path.join(HERE, 'lpknife.py'), 'modelfit',
          '--pages', '37', '--samples', '4', '--seed', '3301',
-         '--models', 'otp,vigenere_p2', '--plaintext', 'solved', '--out', td],
+         '--models', 'otp,vigenere_p2', '--plaintext', 'solved', '--no-leak-sweep', '--out', td],
         cwd=HERE, capture_output=True, text=True,
     )
     check('(g) CLI modelfit exits 0', proc.returncode == 0, proc.stderr[-400:] + proc.stdout[-400:])
@@ -219,7 +219,7 @@ with tempfile.TemporaryDirectory() as td:
 
     proc2 = subprocess.run(
         [sys.executable, os.path.join(HERE, 'lpknife.py'), 'modelfit',
-         '--pages', '4', '--samples', '2', '--models', 'otp', '--out', td],
+         '--pages', '4', '--samples', '2', '--models', 'otp', '--no-leak-sweep', '--out', td],
         cwd=HERE, capture_output=True, text=True,
     )
     check('(g) CLI excludes solved page 4 by default', proc2.returncode == 1)
@@ -227,9 +227,83 @@ with tempfile.TemporaryDirectory() as td:
 # default model list includes the families the task named
 names = default_model_names(12)
 need = {'vigenere_p1', 'vigenere_p12', 'autokey_cipher_sub', 'autokey_plain_beaufort',
-        'running_key', 'prime_stream', 'totient_stream', 'stack', 'otp'}
+        'running_key', 'prime_stream', 'totient_stream', 'stack', 'otp',
+        'otp_skip', 'otp_increment', 'otp_forbidden', 'playfair_nodouble', 'enigma_derange'}
 check('(g) default models cover Vigenère, autokey, running key, streams, stack, OTP',
       need <= set(names), sorted(need - set(names)))
+
+# ---------------------------------------------------------------- (h) doublet-avoiding models
+from lpk.doublet_models import (
+    apply_forbidden_key, apply_collision_increment, RandomTape, estimate_leak_rates,
+    playfair_nodouble, enigma_derange,
+)
+from lpk.doublet_anatomy import analyse_doublets
+
+plain_h = list(solved_plaintext_runes()[:500])
+free = apply_forbidden_key(plain_h, 'sub', 0.0, random.Random(11))
+check('(h) forbidden-key OTP produces no adjacent doublets',
+      all(free[i] != free[i + 1] for i in range(len(free) - 1)))
+skip_ct = generate_ciphertext('otp_skip', plain_h, random.Random(12))
+check('(h) collision-skip OTP produces no adjacent doublets',
+      all(skip_ct[i] != skip_ct[i + 1] for i in range(len(skip_ct) - 1)))
+inc_ct = apply_collision_increment(plain_h, RandomTape(random.Random(13)), 'sub', 0.0, random.Random(13), False)
+check('(h) collision-increment +1 produces no adjacent doublets',
+      all(inc_ct[i] != inc_ct[i + 1] for i in range(len(inc_ct) - 1)))
+# increment +1 should inflate difference +1 relative to a flat 1-28 baseline
+fp_inc = fingerprint(inc_ct)
+check('(h) increment +1 raises difference bin +1 above bins 2..28 mean',
+      fp_inc['statistics']['differences']['rate_plus1']
+      > (sum(fp_inc['statistics']['differences']['rates'][2:]) / 27) + 0.01,
+      fp_inc['statistics']['differences']['rates'])
+
+unit_free = dict(pages=[0], label='synth_free', page='synth_free', runes=free, seps=None)
+real_free = fingerprint(free)
+fit_free = fit_models(
+    [unit_free], models=['otp', 'otp_skip', 'otp_forbidden', 'otp_increment'],
+    samples=28, seed=3301, plaintext_source='solved', real_fp=real_free,
+)
+by_free = {r['model']: r['comparison'] for r in fit_free['models']}
+check('(h) doublet-free text fits collision-skip better than plain OTP',
+      by_free['otp_skip']['fit'] is not None and by_free['otp']['fit'] is not None
+      and by_free['otp_skip']['fit'] > by_free['otp']['fit'],
+      (by_free['otp_skip']['fit'], by_free['otp']['fit']))
+check('(h) plain OTP cannot reproduce the doublet deficit of doublet-free text',
+      by_free['otp']['cannot_reproduce'] is True
+      and any(f['statistic'] == 'doublets.rate' for f in by_free['otp']['flags']),
+      by_free['otp']['flag_labels'])
+check('(h) collision-skip is not flagged for the doublet rate on doublet-free text',
+      not any(f['statistic'] == 'doublets.rate' for f in by_free['otp_skip']['flags']),
+      by_free['otp_skip']['flags'])
+
+# leak estimator: planted leak 0.20 on otp_skip should land near 0.19-0.25
+from lpk.doublet_models import make_leak_model
+plant_fn = make_leak_model('otp', 'skip', 0.20)
+plant = plant_fn(plain_h, random.Random(21), {})
+plant_rate = fingerprint(plant)['statistics']['doublets']['rate']
+unit_plant = dict(pages=[0], label='plant', page='plant', runes=plant, seps=None)
+est = estimate_leak_rates([unit_plant], plant_rate, samples=8, seed=3301, plaintext_source='solved')
+otp_skip_est = next(f for f in est['families'] if f['base'] == 'otp' and f['rule'] == 'skip')
+check('(h) leak estimator returns a grid value for otp_skip',
+      otp_skip_est['best_leak'] in (0.15, 0.19, 0.20, 0.25, 0.30),
+      otp_skip_est)
+
+# anatomy on page 37: lists every doublet with neighbours
+anat = analyse_doublets([37])
+fp37_d = fingerprint(page37, seps=seps37, page=37)['statistics']['doublets']['count']
+check('(h) anatomy lists every page-37 doublet',
+      anat['listing']['n_doublets'] == fp37_d
+      and all('neighbours' in d and 'sep' in d for d in anat['listing']['doublets']))
+check('(h) near-doublet rates include ±1 and lag-2',
+      anat['near']['pairs'] == len(page37) - 1
+      and anat['near']['lag2_pairs'] == len(page37) - 2)
+
+# literature models produce rune streams of the right length
+pf = playfair_nodouble(plain_h, random.Random(3))
+en = enigma_derange(plain_h, random.Random(4))
+check('(h) Playfair and Enigma models keep the plaintext length',
+      len(pf) == len(plain_h) and len(en) == len(plain_h))
+check('(h) Enigma never enciphers a rune as itself',
+      all(c != p for c, p in zip(en, plain_h)))
 
 print(f'modelfit_synth_test: {passed} passed, {failed} failed')
 print('SYNTHETIC PASS' if failed == 0 else 'SYNTHETIC FAIL')

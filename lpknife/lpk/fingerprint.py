@@ -164,24 +164,59 @@ def stat_doublets(ctx: FingerprintContext):
     )
 
 
-@statistic('differences', scalars=('chi2_uniform', 'entropy', 'rate_0'), key_feature=False)
+@statistic('differences', scalars=('chi2_uniform', 'chi2_nonzero', 'entropy', 'rate_0',
+                                  'rate_plus1', 'rate_minus1'), key_feature=True)
 def stat_differences(ctx: FingerprintContext):
-    """Rate of each c[i+1]-c[i] difference, values 0..28. Pairs stay inside a page."""
+    """Rate of each c[i+1]-c[i] difference, values 0..28. Pairs stay inside a page.
+
+    ``chi2_nonzero`` is the chi-square of bins 1..28 against a flat distribution
+    on those bins (the hole at 0 is ignored). A collision-increment rule that
+    turns a doublet into difference +1 inflates this statistic.
+    """
     pairs = _adjacent_pairs(ctx.pages)
     counts = [0] * ctx.mod
     for a, b in pairs:
         counts[(b - a) % ctx.mod] += 1
     n = len(pairs)
     rates = [(c / n) if n else 0.0 for c in counts]
+    nonzero = counts[1:]
+    n_nz = sum(nonzero)
+    chi2_nz = _chi2_uniform(nonzero, n_nz, ctx.mod - 1) if n_nz else None
     return dict(
         pairs=n,
         counts=counts,
         rates=rates,
         rate_0=rates[0] if rates else 0.0,
+        rate_plus1=rates[1] if len(rates) > 1 else 0.0,
+        rate_minus1=rates[-1] if rates else 0.0,
         chi2_uniform=_chi2_uniform(counts, n, ctx.mod),
+        chi2_nonzero=chi2_nz,
         entropy=_entropy(counts, n),
         max_rate=max(rates) if rates else 0.0,
         min_rate=min(rates) if rates else 0.0,
+    )
+
+
+@statistic('lag2', scalars=('rate',), key_feature=False)
+def stat_lag2(ctx: FingerprintContext):
+    """Rate of c[i] == c[i-2]. Pairs stay inside a page. Random expectation 1/29."""
+    n_pairs = 0
+    n_eq = 0
+    by_page = []
+    for p in ctx.pages:
+        r = [int(v) for v in p['runes']]
+        pc = max(0, len(r) - 2)
+        eq = sum(1 for i in range(len(r) - 2) if r[i] == r[i + 2])
+        n_pairs += pc
+        n_eq += eq
+        by_page.append(dict(page=p.get('page'), pairs=pc, equal=eq,
+                            rate=(eq / pc) if pc else 0.0))
+    rate = (n_eq / n_pairs) if n_pairs else 0.0
+    expected = 1.0 / ctx.mod
+    return dict(
+        pairs=n_pairs, count=n_eq, rate=rate,
+        expected_rate=expected, expected_count=n_pairs * expected,
+        by_page=by_page,
     )
 
 
@@ -429,8 +464,17 @@ def format_fingerprint(fp: dict, title: str = '') -> str:
     diff = st.get('differences') or {}
     lines.append(
         f"Differences: pairs={diff.get('pairs')}  chi2_uniform={diff.get('chi2_uniform')}  "
-        f"entropy={diff.get('entropy')}  rate_0={diff.get('rate_0')}"
+        f"chi2_nonzero={diff.get('chi2_nonzero')}  entropy={diff.get('entropy')}  "
+        f"rate_0={diff.get('rate_0')}  rate_plus1={diff.get('rate_plus1')}  "
+        f"rate_minus1={diff.get('rate_minus1')}"
     )
+    lag = st.get('lag2') or {}
+    if lag:
+        lines.append(
+            f"Lag-2 equality: count={lag.get('count')}  pairs={lag.get('pairs')}  "
+            f"rate={lag.get('rate')}  expected_rate={lag.get('expected_rate')}  "
+            f"expected_count={lag.get('expected_count')}"
+        )
     if diff.get('counts') is not None:
         lines.append('  difference counts: ' + ' '.join(f'{i}:{c}' for i, c in enumerate(diff['counts'])))
         lines.append('  difference rates:  ' + ' '.join(f'{i}:{r:.6f}' for i, r in enumerate(diff.get('rates') or [])))
@@ -479,7 +523,7 @@ def format_fingerprint(fp: dict, title: str = '') -> str:
     lines.append(f"  lengths: {wl.get('lengths')}")
 
     extra = [k for k in st if k not in (
-        'ioc', 'doublets', 'differences', 'periodic_ioc', 'kasiski', 'unigram', 'word_lengths')]
+        'ioc', 'doublets', 'differences', 'lag2', 'periodic_ioc', 'kasiski', 'unigram', 'word_lengths')]
     for name in extra:
         lines.append(f"{name}: {st[name]}")
     return '\n'.join(lines)
