@@ -33,7 +33,7 @@ from .data import (
 from .nearmiss import format_info, tag
 from .score import score
 from .search_score import fitness, latin_text, parse_cribs, quadgram_fast
-from .search_spaces import expand_spaces, make_space, space_from_spec
+from .search_spaces import SPACE_NAMES, expand_spaces, make_space, space_from_spec
 from .tried import TriedLog, canonical_recipe
 
 ProgressFn = Optional[Callable[[str], None]]
