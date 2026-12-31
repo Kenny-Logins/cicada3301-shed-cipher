@@ -5,11 +5,12 @@ from .core import Stream, compile_steps, combos, execute, load_all
 from .score import score, METRICS
 from . import sweep as sweepmod
 from .tried import TriedLog, canonical_recipe, recipe_hash
+from .nearmiss import tag as near_miss_tag, format_info as near_miss_format
 
 DEFAULTS = dict(name='run', pages='37', concat=False, runes=None, lines=None, section=None, controls=0, seed=3301,
                 rank='quad', top=10, log='all', max_log_mb=200, min_word=4, confirm_above=20000, workers=1,
                 sweep=None, out=None, letters=None, skip_tried=False, log_tried=True, tried_log=None,
-                include_solved=False)
+                include_solved=False, near_miss=False)
 
 
 def normalise(cfg):
@@ -168,7 +169,7 @@ def run(cfg, yes=False, dry=False, quiet=False):
         if excluded:
             print(data.no_pages_message(c['pages']), file=sys.stderr, flush=True)
             return dict(dir=None, n=0, skipped_dead=0, tops={m: [] for m in METRICS}, errors={},
-                        excluded_solved=excluded)
+                        excluded_solved=excluded, near_misses=[], near_miss_count=0)
     for p in c['pipelines']:
         compile_steps(p['steps'])
     est = estimate(c, us)
@@ -188,6 +189,7 @@ def run(cfg, yes=False, dry=False, quiet=False):
     heaps = {m: [] for m in METRICS}
     errors, rid, skipped_dead, seen = {}, 0, 0, itertools.count()
     tried_batch = []
+    near_misses = []
     for u, recs, err, sk in _map(c, [(c, u, None, dead) for u in us]):
         skipped_dead += sk
         for k, v in err.items():
@@ -197,7 +199,9 @@ def run(cfg, yes=False, dry=False, quiet=False):
             rec = dict(id=rid, pages=u['pages'], unit=u['label'], pipeline=pname, steps=steps, **sc)
             if log:
                 log.add(rec)
-            if tlog and c.get('log_tried') and len(tried_batch) <= 500:
+            if sc.get('near_miss'):
+                near_misses.append(rec)
+            if tlog and c.get('log_tried') and (len(tried_batch) <= 500 or sc.get('near_miss')):
                 crec = canonical_recipe(u['pages'], steps, runes=c.get('runes'), lines=c.get('lines'),
                                         section=c.get('section'), letters=c.get('letters'), concat=c.get('concat'))
                 tried_batch.append(dict(recipe=crec, scores=sc, plaintext=sc.get('text', ''), metric=c['rank']))
@@ -252,15 +256,28 @@ def run(cfg, yes=False, dry=False, quiet=False):
                                         section=c.get('section'), letters=c.get('letters'), concat=c.get('concat'))
                 top_items.append(dict(recipe=crec, scores=r, plaintext=r.get('text', ''), metric=c['rank']))
             tlog.record_many(top_items)
+        # Near-misses stay distinct from LEAD/DEAD: log them even when the run is large.
+        logged = {recipe_hash(it['recipe']) for it in (tried_batch if rid <= 500 else top_items)}
+        extra = []
+        for rec in near_misses:
+            crec = canonical_recipe(rec['pages'], rec['steps'], runes=c.get('runes'), lines=c.get('lines'),
+                                    section=c.get('section'), letters=c.get('letters'), concat=c.get('concat'))
+            if recipe_hash(crec) not in logged:
+                extra.append(dict(recipe=crec, scores=rec, plaintext=rec.get('text', ''), metric=c['rank']))
+                logged.add(recipe_hash(crec))
+        if extra:
+            tlog.record_many(extra)
     json.dump(tops, open(os.path.join(outdir, 'top.json'), 'w'), ensure_ascii=False, indent=1)
-    write_summary(c, outdir, tops, rid, log, errors)
+    write_summary(c, outdir, tops, rid, log, errors, near_misses)
     if not quiet:
         print_top(tops[c['rank']] or tops['printable'], c['rank'], min(c['top'], 5))
+        print_near_misses(near_misses, show_all=bool(c.get('near_miss')))
         sk_msg = f"  ({skipped_dead:,} skipped: logged dead)" if skipped_dead else ''
         print(f"\n{rid:,} outputs.{sk_msg} Folder: {outdir}" + (f"  ({log.omitted:,} not logged: size cap)" if log and log.omitted else ''))
         if errors:
             print(f'{len(errors)} step errors (first 3):', *list(errors)[:3], sep='\n  ')
-    return dict(dir=outdir, n=rid, skipped_dead=skipped_dead, tops=tops, errors=errors)
+    return dict(dir=outdir, n=rid, skipped_dead=skipped_dead, tops=tops, errors=errors,
+                near_misses=near_misses, near_miss_count=len(near_misses))
 
 
 def chain(steps):
@@ -270,7 +287,9 @@ def chain(steps):
 
 def fmt_rec(r, m):
     v = r.get(m)
-    lines = [f"#{r['id']}  page {r['unit']}  [{r['pipeline']}]  {m}={v if not isinstance(v, float) else round(v, 4)}",
+    nm_tag = near_miss_tag(r)
+    lines = [f"#{r['id']}  page {r['unit']}  [{r['pipeline']}]  {m}={v if not isinstance(v, float) else round(v, 4)}"
+             + (f"  {nm_tag}" if nm_tag else ''),
              f"  steps: {chain(r['steps'])}",
              f"  quad={_r(r['quad'])} qstrict={_r(r['qstrict'])} printable={r['printable']:.3f} ioc={r['ioc']:.3f} "
              f"entropy={r['entropy']:.2f} len={r['length']} letters={r['letters']}"]
@@ -280,6 +299,13 @@ def fmt_rec(r, m):
         lines.append(f"  cribs: {r['crib_list']}")
     if r['magic_list']:
         lines.append(f"  file signatures [name, position]: {r['magic_list'][:40]}")
+    nm = near_miss_format(r)
+    if nm:
+        lines.append(nm)
+    elif r.get('near_miss_info'):
+        info = r['near_miss_info']
+        if info.get('too_short'):
+            lines.append(f"  near-miss: not flagged (length {info.get('n')} below minimum)")
     if 'chance' in r:
         ch = r['chance']
         lines.append(f"  chance info: best-of-all-settings reached this in {ch['shuffles_whose_best_of_all_settings_reached_it']}/{ch['n']} shuffles; "
@@ -298,11 +324,30 @@ def print_top(rows, metric, n):
         print(fmt_rec(r, metric))
 
 
-def write_summary(c, outdir, tops, n, log, errors):
+def print_near_misses(rows, show_all=False):
+    print(f'\nNear-misses: {len(rows)} (garbled text with English-like IoC; hint only, nothing dropped)')
+    if not rows:
+        return
+    if show_all or len(rows) <= 10:
+        for r in rows:
+            print(fmt_rec(r, 'quad'))
+    else:
+        print('Pass --near-miss to print every near-miss output in full. First 10:')
+        for r in rows[:10]:
+            print(fmt_rec(r, 'quad'))
+
+
+def write_summary(c, outdir, tops, n, log, errors, near_misses=None):
+    near_misses = near_misses or []
     out = [f"# lpknife run: {c['name']}", '',
            f"Pages: {c['pages']}{' (joined)' if c['concat'] else ''}. Outputs: {n:,}. Controls: {c['controls']}.",
+           f"Near-misses: {len(near_misses)} (garbled text with English-like IoC; hint only, nothing dropped).",
            'Scores are sorting aids and chance figures are information only. Every output is in results.jsonl'
            + (f' except {log.omitted:,} over the {c["max_log_mb"]} MB cap' if log and log.omitted else '' if log else ' only if --log all') + '.', '']
+    if near_misses:
+        out += ['## Near-misses', '']
+        for r in near_misses:
+            out += ['~~~', fmt_rec(r, 'quad'), '~~~', '']
     order = [c['rank']] + [m for m in METRICS if m != c['rank']]
     for m in order:
         if not tops[m]:
@@ -393,5 +438,7 @@ def replay(rundir, rid, include_solved=False):
         sc = score(out, c['min_word'], c.get('letters'))
         print(fmt_rec(dict(rec, **sc), 'quad'))
         print('replay matches log:', sc['hex'] == rec['hex'])
+        if sc.get('near_miss'):
+            print(near_miss_tag(sc))
         return sc
     sys.exit('replay produced no output')

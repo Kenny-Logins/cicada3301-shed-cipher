@@ -600,7 +600,10 @@ def _run_chain(payload):
                     'magic': sc['magic'],
                     'length': sc['length'],
                     'letters': sc['letters'],
+                    'near_miss': bool(sc.get('near_miss')),
                 },
+                'near_miss': bool(sc.get('near_miss')),
+                'near_miss_info': sc.get('near_miss_info') or {},
                 'word_list': sc['word_list'],
                 'crib_list': sc['crib_list'],
                 'magic_list': sc['magic_list'],
@@ -626,9 +629,20 @@ def _run_chain(payload):
     logged_map = {}
     if log_tried and results:
         to_log = tried_batch if len(results) <= 500 else [
-            {'recipe': r['recipe'], 'scores': r['scores'], 'plaintext': r['text'], 'metric': rank}
+            {'recipe': r['recipe'], 'scores': {**r['scores'], 'near_miss': r.get('near_miss'),
+                                              'near_miss_info': r.get('near_miss_info')},
+             'plaintext': r['text'], 'metric': rank}
             for r in results[:top_n]
         ]
+        if len(results) > 500:
+            seen = {recipe_hash(it['recipe']) for it in to_log}
+            for r in results:
+                if r.get('near_miss') and r['hash'] not in seen:
+                    to_log.append({'recipe': r['recipe'],
+                                   'scores': {**r['scores'], 'near_miss': True,
+                                              'near_miss_info': r.get('near_miss_info')},
+                                   'plaintext': r['text'], 'metric': rank})
+                    seen.add(r['hash'])
         for entry in tlog.record_many(to_log):
             logged_map[entry['hash']] = entry
 
@@ -676,6 +690,7 @@ def _run_chain(payload):
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
     top_results = results[:top_n]
+    near_misses = [r for r in results if r.get('near_miss')]
     best_quad = None
     for r in top_results:
         q = r['scores'].get('quad')
@@ -692,6 +707,7 @@ def _run_chain(payload):
             'elapsed_ms': elapsed_ms,
             'rank': rank,
             'best_quad': best_quad,
+            'near_miss_count': len(near_misses),
             'calibration': CALIBRATION,
             'errors': errors,
             'custom_input': custom_text,
@@ -703,6 +719,7 @@ def _run_chain(payload):
             'skip_tried': skip_tried,
         },
         'results': top_results,
+        'near_misses': near_misses,
         'step_trace': step_trace,
         'tried_stats': tlog.stats(),
     }
@@ -1085,6 +1102,8 @@ def _load_cli_run(name):
                 'words': it.get('words'),
                 'cribs': it.get('cribs'),
                 'ioc': it.get('ioc'),
+                'near_miss': bool(it.get('near_miss')),
+                'near_miss_hint': (it.get('near_miss_info') or {}).get('hint_kind'),
                 'steps': ' | '.join(s.get('step', '') for s in (it.get('steps') or [])),
                 'text': it.get('text', ''),
             })
@@ -1238,7 +1257,9 @@ class Handler(SimpleHTTPRequestHandler):
                 sort = (qs.get('sort') or ['last_tried'])[0]
                 limit_str = (qs.get('limit') or ['500'])[0]
                 limit = int(limit_str) if limit_str.isdigit() else 500
-                entries = tlog.list_entries(verdict=verdict, page=page, q=q, sort=sort, limit=limit)
+                near_miss = (qs.get('near_miss') or [None])[0]
+                entries = tlog.list_entries(verdict=verdict, page=page, q=q, sort=sort, limit=limit,
+                                            near_miss=True if near_miss in ('1', 'true', 'yes') else None)
                 return self._send_json({
                     'stats': tlog.stats(),
                     'calibration': CALIBRATION,

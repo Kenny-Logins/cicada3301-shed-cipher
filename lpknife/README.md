@@ -201,6 +201,25 @@ Scores only sort results; nothing is thrown away. --controls N shuffles the page
 so you can see how often chance does as well, both for the same settings and for the best of all settings.
 With many settings, something will always look a bit English. A dictionary word here and there is common.
 
+### Near-miss flag (English-like IoC, garbled text)
+
+IoC does not change under transposition or monoalphabetic substitution. If an output is still garbled (quadgram score below the lead line, −6.20) but its IoC looks like English, the chain may be one step short. LPKnife tags that pattern `NEAR-MISS`. The tag is a hint, not a verdict, and it never hides or drops an output.
+
+The English IoC band is measured, not guessed:
+
+* **29-rune Gematria Primus:** decrypted plaintext of the known solved pages (used only as calibration data). Combined IoC is about 1.78; windowed spread is measured at length 80 and scaled by `1/sqrt(n)`.
+* **Latin letters:** IoC from the Gutenberg unigram counts already stored in `data/ngrams.npz` (about 1.74). Spread comes from the same solved-page plaintext after Gematria Primus transliteration.
+* **Random baseline:** IoC 1.0, with spread measured on random streams of the same alphabet.
+
+A flag requires length at least 50, IoC at least 3 random-spreads above 1.0, IoC within 3 English spreads of the calibrated mean, and a poor quadgram score. Readable English is not a near-miss. Each flagged row also reports `z_random` and `z_english`. Hints (labelled as hints): matching unigrams → transposition; English-like IoC with a mismatched labelled profile → substitution or shift; English-like IoC by column at a small period → leftover polyalphabetic layer.
+
+```bash
+python3 lpknife.py run --pages 37 --step reverse --near-miss
+python3 lpknife.py log list --near-miss
+```
+
+Every run prints `Near-misses: N`. `--near-miss` prints every flagged output in full. `results.jsonl`, `summary.md` and `replay` carry the same tag. Near-miss recipes are also written to the tried log with `near_miss: true`, distinct from LEAD/DEAD; the verdict is unchanged. Using solved pages as calibration data does not change the solved-page guard: solved master pages 1–15, 72 and 73 stay excluded from runs unless `--include-solved` is passed.
+
 Composer plausibility: a good candidate is a method a composer or puzzle maker could actually use to hide the message, and that
 a solver could reasonably find from clues. A long stack of arbitrary steps that only works with one odd setting is worth less
 than a short rule, even if its score is higher.
@@ -315,6 +334,7 @@ What it provides:
 - **Visual Module Chain Builder & Sweep Runner** with a searchable, drag-and-drop module palette (plus 1-tap `+` and `↑`/`↓` controls for phones), flow connectors, live per-stage output previews, and a categorized **Preset Library** (7 verified Known Solves, Theoretical chains, Tried-Log Leads, and User Saved presets persisted in `lpknife/user_presets.json` with save/rename/delete/export/import).
 - **Bundled Runic Font (Zero Boxes):** Ships **Noto Sans Runic** (SIL OFL 1.1, `workbench/static/fonts/OFL.txt`), verified to cover all 29/29 Gematria Primus runes across every rune view.
 - **Quadgram Score Calibration Bar** marking Random (−7.45) and Solved p72 (−5.62) alongside the run's best score, plus CSV/JSON export.
+- **Near-miss badge and filter** for garbled outputs whose IoC still looks English (hint only; every output stays listed).
 - **Full Raw Output Inspector** with side-by-side **Rune · Latin · Gematria Prime Value** views preserving word and line breaks, plus step-by-step chain traces.
 - **Page Explorer**, **CLI Run Viewer**, **Research Notebook**, and an interactive **Gematria Primus Calculator**.
 
