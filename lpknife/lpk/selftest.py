@@ -76,6 +76,7 @@ def run():
     ok_all &= mask_group_features()
     ok_all &= tried_log_features()
     ok_all &= guard_features()
+    ok_all &= near_miss_features()
     print('SELFTEST', 'PASSED' if ok_all else 'FAILED')
     return ok_all
 
@@ -437,4 +438,130 @@ def guard_features():
                 check('Workbench and CLI both rerun logged-dead recipes unless skip-tried is enabled',
                       again['summary']['executed'] == 1 and skipped['summary']['skipped_dead'] == 1
                       and engine.DEFAULTS['skip_tried'] is False)
+    return ok_all
+
+
+def near_miss_features():
+    """Near-miss flag: calibration, length gate, transposition, substitution, random, readable English."""
+    import os, random, tempfile
+    from .core import Stream
+    from .score import score
+    from .nearmiss import calibration, MIN_LEN
+    from . import engine
+    from .data import LAT, key_to_indices
+    ok_all = True
+
+    def check(name, cond):
+        nonlocal ok_all
+        ok_all &= bool(cond)
+        print(f"{'PASS' if cond else 'FAIL'}  {name}")
+
+    cal = calibration()
+    gp = cal['gp29']
+    latin = cal['latin26']
+    check(f"calibration uses solved plaintext ({gp['n']} GP runes), not a guessed IoC constant",
+          gp['n'] >= 2000 and 1.6 < gp['mean'] < 1.95 and gp['window']['sd'] > 0
+          and gp['random_window']['mean'] > 0.9 and gp['random_window']['mean'] < 1.1)
+    check(f"Latin IoC is derived from Gutenberg unigrams ({latin['mean']:.3f}) with a measured spread",
+          1.6 < latin['mean'] < 1.9 and latin['window']['sd'] > 0 and latin['n'] >= 2000)
+    check('solved-page guard set is unchanged (calibration is not a scan)',
+          data.SOLVED == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 72, 73})
+
+    # Rebuild the same solved plaintext the calibrator uses.
+    runes = []
+    recipes = (
+        ([1], ['atbash']),
+        ([2, 3], ['vigenere:key=DIVINITY;op=sub;fskip=beam;beam=60']),
+        ([4], []),
+        ([5, 6, 7, 8], ['atbash', 'shift:b=3']),
+        ([9, 10, 11, 12], []),
+        ([13, 14], ['vigenere:key=FIRFUMFERENFE;op=sub;fskip=beam;beam=60']),
+        ([15], []),
+        ([72], ['stream:source=prime_minus_1;op=sub;fskip=beam;beam=60']),
+        ([73], []),
+    )
+    for pages, steps in recipes:
+        vals, seps = data.load_unit(pages, include_solved=True)
+        start = Stream('num', vals, mod=29, seps=seps)
+        out = start if not steps else next(execute(compile_steps(steps), start))[1]
+        runes.extend(out.data)
+    sample = runes[:400]
+
+    plain = score(Stream('num', sample, mod=29))
+    check('real English is not called a near-miss (quad already readable)',
+          plain['near_miss'] is False and plain['quad'] is not None and plain['quad'] >= -6.20
+          and plain['near_miss_info']['english_like'] is True)
+
+    rev = score(Stream('num', list(reversed(sample)), mod=29))
+    check('transposed English flags as a near-miss with a transposition hint',
+          rev['near_miss'] is True and rev['near_miss_info']['hint_kind'] == 'transposition'
+          and rev['quad'] < -6.20)
+
+    w = 8
+    rows = [sample[i:i + w] for i in range(0, len(sample), w)]
+    trans = [row[c] for c in range(w) for row in rows if c < len(row)]
+    col = score(Stream('num', trans, mod=29))
+    check('columnar transposition flags as a near-miss with a transposition hint',
+          col['near_miss'] is True and col['near_miss_info']['hint_kind'] == 'transposition')
+
+    shifted = score(Stream('num', [(x + 7) % 29 for x in sample], mod=29))
+    check('Caesar-shifted English flags as a near-miss with a substitution hint',
+          shifted['near_miss'] is True and shifted['near_miss_info']['hint_kind'] == 'substitution')
+
+    rng = random.Random(3301)
+    perm = list(range(29)); rng.shuffle(perm)
+    mono = score(Stream('num', [perm[x] for x in sample], mod=29))
+    check('monoalphabetic-substituted English flags as a near-miss with a substitution hint',
+          mono['near_miss'] is True and mono['near_miss_info']['hint_kind'] == 'substitution')
+
+    rnd = score(Stream('num', [rng.randrange(29) for _ in range(400)], mod=29))
+    check('random text is not flagged as a near-miss',
+          rnd['near_miss'] is False and rnd['near_miss_info']['english_like'] is False)
+
+    short = score(Stream('num', list(reversed(sample[:30])), mod=29))
+    check(f'short output (n=30 < {MIN_LEN}) is not flagged',
+          short['near_miss'] is False and short['near_miss_info']['too_short'] is True)
+
+    text = ''.join(LAT[v] for v in sample)
+    lat_plain = score(Stream('text', text))
+    lat_rev = score(Stream('text', text[::-1]))
+    lat_shift = score(Stream('text', ''.join(chr((ord(ch) - 65 + 5) % 26 + 65) for ch in text)))
+    check('Latin readable English is not a near-miss; reversed Latin flags as transposition',
+          lat_plain['near_miss'] is False and lat_rev['near_miss'] is True
+          and lat_rev['near_miss_info']['hint_kind'] == 'transposition')
+    check('Latin Caesar shift flags as a near-miss with a substitution hint',
+          lat_shift['near_miss'] is True and lat_shift['near_miss_info']['hint_kind'] == 'substitution')
+
+    key = key_to_indices('DIVINITY')
+    vig = [(sample[i] + key[i % len(key)]) % 29 for i in range(len(sample))]
+    vig_sc = score(Stream('num', vig, mod=29))
+    check('leftover Vigenere flags as a near-miss with a polyalphabetic hint',
+          vig_sc['near_miss'] is True and vig_sc['near_miss_info']['hint_kind'] == 'polyalphabetic')
+
+    # Guard still excludes solved pages; near-miss does not change that.
+    kept, excluded = data.filter_solved([4, 37, 72], include_solved=False)
+    check('solved-page guard still excludes solved pages by default',
+          kept == [37] and excluded == [4, 72])
+
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, 'run')
+        res = engine.run(dict(pages='37', steps=['reverse'], log='all', log_tried=False,
+                              out=out, near_miss=True, top=5), yes=True, quiet=True)
+        recs = [__import__('json').loads(line) for line in open(os.path.join(out, 'results.jsonl'), encoding='utf-8')]
+        check('engine keeps every output and records near_miss on each scored row',
+              res['n'] == len(recs) == 1 and 'near_miss' in recs[0] and recs[0]['text'])
+        summary = open(os.path.join(out, 'summary.md'), encoding='utf-8').read()
+        check('summary.md reports the near-miss count', 'Near-misses:' in summary)
+
+        # Workbench returns the flag and a near-miss list without dropping ranked rows.
+        import importlib.util
+        server_path = os.path.join(os.path.dirname(data.ROOT), 'workbench', 'server.py')
+        spec = importlib.util.spec_from_file_location('lpknife_nearmiss_workbench', server_path)
+        wb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wb)
+        w = wb._run_chain(dict(pages='37', steps=['reverse'], log_tried=False, top=5))
+        check('Workbench results carry the near-miss flag and keep the full output text',
+              w['results'] and 'near_miss' in w['results'][0] and w['results'][0]['text']
+              and 'near_miss_count' in w['summary'] and 'near_misses' in w)
+
     return ok_all

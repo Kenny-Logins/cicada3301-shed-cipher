@@ -129,8 +129,8 @@ def _folded(spec):
     return tab, words, cribs
 
 
-def score(s, min_word=4, letters=None):
-    """-> dict of metrics plus text and hex (full)."""
+def _score_metrics(s, min_word=4, letters=None):
+    """-> dict of metrics plus text and hex (full), before the near-miss flag."""
     S = scorer()
     tab, vocab, cribmap = _folded(letters)
     text, b = views(s)
@@ -170,10 +170,17 @@ def score(s, min_word=4, letters=None):
     upper = lt.replace(upper, tab)
     cribs = {orig: upper.count(c) for c, orig in cribmap.items() if c in upper}
     magic = find_magic(b)
-    return dict(kind=s.kind, length=len(s.data), letters=int(len(letters)),
-                quad=S.quadgram(letters) if len(letters) >= 8 else None, qstrict=S.qstrict(sym),
-                words=sum(len(w) for w in words), word_list=sorted({vocab[w] for w in words}, key=len, reverse=True),
-                cribs=sum(len(k) * v for k, v in cribs.items()), crib_list=cribs,
-                printable=float(PRINTABLE[arr].mean()) if n else 0.0, ioc=ioc,
-                low_entropy=(-ent / math.log2(min(n, 256))) if n > 1 else None, entropy=ent,
-                magic=magic_weight(magic), magic_list=magic, text=text, hex=b.hex())
+    out = dict(kind=s.kind, length=len(s.data), letters=int(len(letters)),
+               quad=S.quadgram(letters) if len(letters) >= 8 else None, qstrict=S.qstrict(sym),
+               words=sum(len(w) for w in words), word_list=sorted({vocab[w] for w in words}, key=len, reverse=True),
+               cribs=sum(len(k) * v for k, v in cribs.items()), crib_list=cribs,
+               printable=float(PRINTABLE[arr].mean()) if n else 0.0, ioc=ioc,
+               low_entropy=(-ent / math.log2(min(n, 256))) if n > 1 else None, entropy=ent,
+               magic=magic_weight(magic), magic_list=magic, text=text, hex=b.hex())
+    from .nearmiss import annotate
+    return annotate(s, out)
+
+
+def score(s, min_word=4, letters=None):
+    """-> dict of metrics plus text and hex (full). Adds a near-miss flag; never drops the output."""
+    return _score_metrics(s, min_word, letters)

@@ -51,6 +51,8 @@ python3 lpknife.py run --pages 29 --step bytes:enc=index_hex_text --step "xor:fi
 
 `--controls N` adds shuffled-page controls as chance information.
 
+Near-miss: garbled output whose IoC still looks English is tagged `NEAR-MISS`. `--near-miss` prints those outputs in full. The flag never drops a result. See `lpknife/README.md`.
+
 ## Output
 
 A folder under `lpk_runs/` (or `--out DIR`): `summary.md`, `results.jsonl` (all outputs with `--log all`),

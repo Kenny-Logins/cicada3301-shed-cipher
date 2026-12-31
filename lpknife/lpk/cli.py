@@ -40,7 +40,8 @@ def listing(what, name, include_solved=False):
         print('Rank metrics: ' + ', '.join(METRICS))
         print('quad = English four-letter score over letters only; qstrict = same but non-letters count against;\n'
               'words = total length of dictionary words; cribs = Cicada vocabulary; printable; ioc (1.0 = random);\n'
-              'low_entropy; magic = file signatures at any position (longer signatures weigh more).')
+              'low_entropy; magic = file signatures at any position (longer signatures weigh more).\n'
+              'near-miss = garbled text whose IoC still looks English (hint only; nothing is dropped).')
         print('File signatures: ' + ', '.join(n for n, _ in MAGICS))
     elif what == 'pages':
         nums = select_pages(name or 'all', include_solved=include_solved)
@@ -62,17 +63,23 @@ def handle_log(a):
         print(f"  lead:     {st['lead']}")
         print(f"  dead:     {st['dead']}")
         print(f"  untested: {st['untested']}")
+        print(f"  near-miss:{st.get('near_miss', 0)}")
     elif a.log_cmd == 'list':
-        rows = tlog.list_entries(verdict=a.verdict, page=a.page, q=a.q, sort=a.sort, limit=a.limit)
+        rows = tlog.list_entries(verdict=a.verdict, page=a.page, q=a.q, sort=a.sort, limit=a.limit,
+                                 near_miss=True if a.near_miss else None)
         if not rows:
             print('No matching entries in tried log.')
             return
         for e in rows:
             sc = f"{e['best_score']:.4f}" if isinstance(e.get('best_score'), (int, float)) else 'n/a'
             pages = '+'.join(map(str, e.get('recipe', {}).get('pages') or []))
-            print(f"{e['hash']}  [{e['verdict']:8s}]  {e.get('metric','quad')}={sc:>8s}  p{pages}  runs={e.get('runs',1)}  {e.get('last_tried','')}")
+            nm = '  NEAR-MISS' if e.get('near_miss') else ''
+            print(f"{e['hash']}  [{e['verdict']:8s}]  {e.get('metric','quad')}={sc:>8s}  p{pages}  runs={e.get('runs',1)}  {e.get('last_tried','')}{nm}")
             print(f"  cli:  {e.get('recipe_cli','')}")
             print(f"  text: {e.get('top_plaintext','')}")
+            if e.get('near_miss') and e.get('near_miss_info'):
+                info = e['near_miss_info']
+                print(f"  near-miss hint: {info.get('hint_kind')} ioc={info.get('ioc')} ({info.get('hint')})")
             if e.get('notes'):
                 print(f"  note: {e['notes']}")
     elif a.log_cmd == 'set':
@@ -141,6 +148,8 @@ def main(argv=None):
     r.add_argument('--tried-log', help='path to tried_log.json (default: lpknife/tried_log.json)')
     r.add_argument('--yes', action='store_true', help='do not ask before a large run')
     r.add_argument('--dry-run', action='store_true', help='show the size estimate only')
+    r.add_argument('--near-miss', action='store_true', dest='near_miss',
+                   help='print every near-miss output in full (garbled text with English-like IoC)')
 
     l = sub.add_parser('list', help='list steps | transforms | readings | scorers | presets | pages')
     l.add_argument('what', choices=('steps', 'transforms', 'readings', 'scorers', 'presets', 'pages'))
@@ -156,6 +165,7 @@ def main(argv=None):
     lg_list.add_argument('--q', help='search hash, CLI, plaintext or notes')
     lg_list.add_argument('--sort', choices=('last_tried', 'first_tried', 'best_score', 'runs'), default='last_tried')
     lg_list.add_argument('--limit', type=int, default=50)
+    lg_list.add_argument('--near-miss', action='store_true', help='only entries flagged as near-miss')
     lg_set = lg_sub.add_parser('set', help='set verdict or notes on a logged recipe')
     lg_set.add_argument('hash')
     lg_set.add_argument('--verdict', choices=VERDICTS)
@@ -194,7 +204,7 @@ def main(argv=None):
         else:
             cfg = load_preset(a.preset) if a.preset else {}
             for k in ('pages', 'concat', 'runes', 'lines', 'section', 'name', 'controls', 'seed', 'rank', 'top', 'log',
-                      'max_log_mb', 'min_word', 'workers', 'out', 'letters', 'skip_tried', 'tried_log'):
+                      'max_log_mb', 'min_word', 'workers', 'out', 'letters', 'skip_tried', 'tried_log', 'near_miss'):
                 if getattr(a, k) is not None:
                     cfg[k] = getattr(a, k)
             if a.no_log_tried:

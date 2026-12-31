@@ -40,6 +40,7 @@ docker compose -f workbench/compose.yaml up -d
   - **Tried-Log Leads:** Live leads from `lpknife/tried_log.json`.
   - **User Saved:** Persisted server-side in `lpknife/user_presets.json` (separate from `tried_log.json`) with Save, Rename, Delete, Export JSON, and Import JSON.
 - **Persistent Tried-Methods Log:** Shares `lpknife/tried_log.json` with the CLI. Dead recipes are flagged and skippable (with an Override toggle), while every raw plaintext stays preserved and viewable.
+- **Near-miss badge and filter:** Outputs that are still garbled but whose IoC looks English are tagged `NEAR-MISS` in the results table and inspector, with a hint (`transposition`, `substitution`, or `polyalphabetic`). The results pane shows a near-miss count and a **Near-misses only** filter. The filter only changes the view; every output stays available. The tried-log tab has a matching **NEAR-MISS** filter. See `lpknife/README.md` for the calibration and length gate.
 - **Page Explorer, CLI Run Viewer, Notebook & Gematria Primus:** Side-by-side Rune · Latin · Prime Value views preserving word & line breaks, rune frequency charts, local scan previews, past CLI run viewer, IndexedDB research notebook, and interactive Gematria Primus prime-sum calculator.
 
 ## Font Attribution & License

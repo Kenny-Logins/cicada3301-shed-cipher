@@ -235,6 +235,8 @@ class TriedLog:
                     k: sc[k] for k in ('quad', 'qstrict', 'words', 'cribs', 'printable', 'ioc', 'low_entropy', 'magic', 'len')
                     if k in sc and sc[k] is not None
                 }
+                near_miss = bool(sc.get('near_miss'))
+                near_miss_info = sc.get('near_miss_info')
                 existing = entries.get(h)
                 if existing:
                     existing['last_tried'] = now
@@ -243,6 +245,9 @@ class TriedLog:
                     existing['best_score'] = best_val
                     existing['metric'] = metric
                     existing['top_plaintext'] = plaintext
+                    existing['near_miss'] = near_miss
+                    if near_miss_info:
+                        existing['near_miss_info'] = near_miss_info
                     if existing.get('verdict_source') != 'user':
                         existing['verdict'] = auto_verdict(compact_scores)
                     out.append(dict(existing))
@@ -261,6 +266,8 @@ class TriedLog:
                         'verdict': auto_verdict(compact_scores),
                         'verdict_source': 'auto',
                         'notes': '',
+                        'near_miss': near_miss,
+                        'near_miss_info': near_miss_info or {},
                     }
                     entries[h] = entry
                     out.append(dict(entry))
@@ -294,18 +301,23 @@ class TriedLog:
     def stats(self):
         with _LOCK:
             entries = self.load()['entries'].values()
-            counts = {'total': 0, 'lead': 0, 'dead': 0, 'untested': 0}
+            counts = {'total': 0, 'lead': 0, 'dead': 0, 'untested': 0, 'near_miss': 0}
             for e in entries:
                 counts['total'] += 1
                 v = e.get('verdict', 'untested')
                 counts[v] = counts.get(v, 0) + 1
+                if e.get('near_miss'):
+                    counts['near_miss'] += 1
             return counts
 
-    def list_entries(self, *, verdict=None, page=None, q=None, sort='last_tried', desc=True, limit=None):
+    def list_entries(self, *, verdict=None, page=None, q=None, sort='last_tried', desc=True, limit=None,
+                     near_miss=None):
         with _LOCK:
             entries = list(self.load()['entries'].values())
         if verdict and verdict != 'all':
             entries = [e for e in entries if e.get('verdict') == verdict]
+        if near_miss:
+            entries = [e for e in entries if e.get('near_miss')]
         if page is not None and str(page).strip() != '':
             p_int = int(page)
             entries = [e for e in entries if p_int in (e.get('recipe', {}).get('pages') or [])]
@@ -337,7 +349,7 @@ class TriedLog:
         entries = self.list_entries(sort='best_score', desc=True)
         buf = io.StringIO()
         cols = ['hash', 'verdict', 'verdict_source', 'best_score', 'metric', 'pages', 'steps', 'runs',
-                'first_tried', 'last_tried', 'top_plaintext', 'notes', 'recipe_cli']
+                'first_tried', 'last_tried', 'top_plaintext', 'notes', 'recipe_cli', 'near_miss']
         w = csv.DictWriter(buf, fieldnames=cols)
         w.writeheader()
         for e in entries:
@@ -360,5 +372,6 @@ class TriedLog:
                 'top_plaintext': e.get('top_plaintext', ''),
                 'notes': e.get('notes', ''),
                 'recipe_cli': e.get('recipe_cli', ''),
+                'near_miss': e.get('near_miss', False),
             })
         return buf.getvalue()

@@ -421,6 +421,8 @@ button.danger:hover { border-color: #b5c2ba; color: #ffffff; background: #2d3631
 .pill.lead { background: var(--green-dim); border-color: rgba(78, 240, 149, 0.55); color: var(--green-bright); }
 .pill.dead { background: rgba(118, 130, 123, 0.14); border-color: rgba(118, 130, 123, 0.42); color: #9aa8a0; }
 .pill.untested { background: rgba(94, 163, 124, 0.12); border-color: rgba(94, 163, 124, 0.4); color: #94cbb0; }
+.pill.near-miss { background: rgba(240, 196, 78, 0.16); border-color: rgba(240, 196, 78, 0.55); color: #f0c44e; }
+.stat-card.near-miss .stat-val { color: #f0c44e; }
 .pill.solved { background: var(--green-dim); border-color: rgba(46, 204, 113, 0.48); color: var(--green-bright); }
 .pill.accent { background: rgba(255, 255, 255, 0.05); border-color: var(--line-bright); color: var(--ink); }
 

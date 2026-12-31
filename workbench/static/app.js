@@ -56,8 +56,9 @@ const state = {
   },
   runResponse: null,
   selectedResultIdx: 0,
+  nearMissOnly: false,
   running: false,
-  tried: { entries: [], stats: { total: 0, lead: 0, dead: 0, untested: 0 }, verdict: 'all', page: '', q: '', sort: 'last_tried', path: '' },
+  tried: { entries: [], stats: { total: 0, lead: 0, dead: 0, untested: 0, near_miss: 0 }, verdict: 'all', page: '', q: '', sort: 'last_tried', path: '', near_miss: false },
   db: null,
   local: { notes: [], reports: [] },
   activeReportIdx: 0,
@@ -865,12 +866,15 @@ function renderRunOutput() {
   const host = $('#run-output');
   if (!host || !state.runResponse) return;
   const { summary, results, step_trace } = state.runResponse;
+  const nearMisses = state.runResponse.near_misses || results.filter(r => r.near_miss);
+  const shown = state.nearMissOnly ? nearMisses : results;
 
   host.innerHTML = `
     <div class="panel">
       <div class="panel-head">
         <h2>3. Run Results</h2>
         <div class="row">
+          <label class="check-inline"><input type="checkbox" id="flt-near-miss" ${state.nearMissOnly ? 'checked' : ''}> Near-misses only</label>
           <button class="sm" id="btn-exp-res-csv" ${results.length ? '' : 'disabled'}>Export CSV</button>
           <button class="sm" id="btn-exp-res-json" ${results.length ? '' : 'disabled'}>Export JSON</button>
         </div>
@@ -880,7 +884,7 @@ function renderRunOutput() {
         <div class="stat-card"><small>Executed</small><span class="stat-val">${summary.executed}</span></div>
         <div class="stat-card dead"><small>Skipped (Dead)</small><span class="stat-val">${summary.skipped_dead}</span></div>
         <div class="stat-card lead"><small>Best Quad</small><span class="stat-val">${summary.best_quad != null ? Number(summary.best_quad).toFixed(4) : 'n/a'}</span></div>
-        <div class="stat-card sage"><small>Elapsed</small><span class="stat-val">${summary.elapsed_ms} ms</span></div>
+        <div class="stat-card near-miss"><small>Near-misses</small><span class="stat-val">${summary.near_miss_count ?? nearMisses.length}</span></div>
       </div>
 
       <div role="status" style="margin-bottom:12px; color:var(--green-bright)" ${summary.notice ? '' : 'hidden'}>${esc(summary.notice || '')}${summary.message ? ' ' + esc(summary.message) : ''}</div>
@@ -894,15 +898,16 @@ function renderRunOutput() {
             : 'No outputs produced for this chain.'}
         </p>
       ` : `
+        <p style="margin:0 0 10px;color:var(--muted);font-size:12px">Near-miss means garbled text whose IoC still looks English. It is a hint only; every output stays listed. ${state.nearMissOnly ? `Showing ${shown.length} near-miss output(s).` : ''}</p>
         <div class="table-wrap" style="margin-bottom:16px">
           <table>
             <thead>
               <tr>
-                <th>#</th><th>Page</th><th>Hash</th><th>Quad</th><th>Words</th><th>Cribs</th><th>IoC</th><th>Verdict</th><th>Steps</th><th>Plaintext (click row for full view)</th>
+                <th>#</th><th>Page</th><th>Hash</th><th>Quad</th><th>Words</th><th>Cribs</th><th>IoC</th><th>Flag</th><th>Verdict</th><th>Steps</th><th>Plaintext (click row for full view)</th>
               </tr>
             </thead>
             <tbody>
-              ${results.map((r, i) => `
+              ${shown.map((r, i) => `
                 <tr class="clickable ${i === state.selectedResultIdx ? 'selected-row' : ''}" data-ridx="${i}">
                   <td>${i + 1}</td>
                   <td>p${esc(r.unit)}</td>
@@ -911,6 +916,7 @@ function renderRunOutput() {
                   <td style="font-family:var(--mono)">${r.scores.words ?? 0}</td>
                   <td style="font-family:var(--mono)">${r.scores.cribs ?? 0}</td>
                   <td style="font-family:var(--mono)">${r.scores.ioc != null ? r.scores.ioc.toFixed(3) : 'n/a'}</td>
+                  <td>${r.near_miss ? `<span class="pill near-miss">NEAR-MISS ioc=${r.near_miss_info?.ioc != null ? Number(r.near_miss_info.ioc).toFixed(3) : (r.scores.ioc != null ? r.scores.ioc.toFixed(3) : 'n/a')}</span>` : ''}</td>
                   <td>
                     <select class="inline-verdict pill ${esc(r.verdict)}" data-hash="${esc(r.hash)}" data-ridx="${i}" onclick="event.stopPropagation()">
                       ${['lead', 'dead', 'untested'].map(v => `<option value="${v}" ${r.verdict === v ? 'selected' : ''}>${v.toUpperCase()}</option>`).join('')}
@@ -928,15 +934,18 @@ function renderRunOutput() {
     </div>
   `;
 
-  $('#btn-exp-res-csv').onclick = () => exportResultsCSV(results);
-  $('#btn-exp-res-json').onclick = () => downloadBlob(JSON.stringify(results, null, 2), 'lpknife_results.json', 'application/json');
+  const flt = $('#flt-near-miss');
+  if (flt) flt.onchange = () => { state.nearMissOnly = flt.checked; state.selectedResultIdx = 0; renderRunOutput(); };
+
+  $('#btn-exp-res-csv').onclick = () => exportResultsCSV(state.nearMissOnly ? nearMisses : results);
+  $('#btn-exp-res-json').onclick = () => downloadBlob(JSON.stringify(state.nearMissOnly ? nearMisses : results, null, 2), 'lpknife_results.json', 'application/json');
 
   $$('#run-output tbody tr').forEach(tr => {
     tr.onclick = () => {
       state.selectedResultIdx = Number(tr.dataset.ridx);
       $$('#run-output tbody tr').forEach(x => x.classList.remove('selected-row'));
       tr.classList.add('selected-row');
-      renderResultInspector(results[state.selectedResultIdx], step_trace);
+      renderResultInspector(shown[state.selectedResultIdx], step_trace);
     };
   });
 
@@ -947,8 +956,8 @@ function renderRunOutput() {
       const verdict = e.target.value;
       try {
         const res = await api('/api/tried/' + encodeURIComponent(h), { method: 'POST', body: JSON.stringify({ verdict }) });
-        results[ridx].verdict = res.entry.verdict;
-        results[ridx].verdict_source = res.entry.verdict_source;
+        shown[ridx].verdict = res.entry.verdict;
+        shown[ridx].verdict_source = res.entry.verdict_source;
         sel.className = 'inline-verdict pill ' + res.entry.verdict;
         updateSidebarStats(res.stats);
         toast(`Tagged ${h.slice(0, 10)} as ${verdict.toUpperCase()}.`, 'ok');
@@ -956,7 +965,7 @@ function renderRunOutput() {
     };
   });
 
-  if (results.length) renderResultInspector(results[state.selectedResultIdx] || results[0], step_trace);
+  if (shown.length) renderResultInspector(shown[state.selectedResultIdx] || shown[0], step_trace);
 }
 
 function renderResultInspector(r, stepTrace) {
@@ -976,6 +985,7 @@ function renderResultInspector(r, stepTrace) {
 
       <div class="row" style="margin-bottom:12px">
         <span class="pill ${esc(r.verdict)}">${esc(r.verdict)} (${esc(r.verdict_source || 'auto')})</span>
+        ${r.near_miss ? `<span class="pill near-miss">NEAR-MISS ioc=${r.near_miss_info?.ioc != null ? Number(r.near_miss_info.ioc).toFixed(3) : 'n/a'} · ${esc(r.near_miss_info?.hint_kind || 'hint')}</span>` : ''}
         <span class="pill">quad ${r.scores.quad != null ? r.scores.quad.toFixed(4) : 'n/a'}</span>
         <span class="pill">qstrict ${r.scores.qstrict != null ? r.scores.qstrict.toFixed(4) : 'n/a'}</span>
         <span class="pill">ioc ${r.scores.ioc != null ? r.scores.ioc.toFixed(3) : 'n/a'}</span>
@@ -987,6 +997,7 @@ function renderResultInspector(r, stepTrace) {
       <label class="field-label">Full Plaintext (complete raw output, word &amp; line breaks preserved)</label>
       <pre class="raw-out" id="insp-raw-text">${esc(r.text)}</pre>
 
+      ${r.near_miss ? `<p style="margin-top:10px;font-family:var(--mono);font-size:12px"><b class="pill near-miss">NEAR-MISS</b> ${esc(r.near_miss_info?.hint || '')} <span style="color:var(--muted)">(hint only; z_random=${r.near_miss_info?.z_random != null ? Number(r.near_miss_info.z_random).toFixed(2) : 'n/a'}, z_english=${r.near_miss_info?.z_english != null ? Number(r.near_miss_info.z_english).toFixed(2) : 'n/a'})</span></p>` : ''}
       ${r.word_list?.length ? `<p style="margin-top:10px;font-family:var(--mono);font-size:12px"><b style="color:var(--green-bright)">Dictionary words:</b> ${esc(r.word_list.join(' '))}</p>` : ''}
       ${r.crib_list?.length ? `<p style="font-family:var(--mono);font-size:12px"><b style="color:var(--green-bright)">Cicada cribs:</b> ${esc(r.crib_list.join(', '))}</p>` : ''}
       ${r.magic_list?.length ? `<p style="font-family:var(--mono);font-size:12px"><b style="color:var(--ink)">File signatures:</b> ${esc(JSON.stringify(r.magic_list))}</p>` : ''}
@@ -1068,6 +1079,7 @@ async function loadTriedEntries() {
   if (t.page) qs.set('page', t.page);
   if (t.q) qs.set('q', t.q);
   if (t.sort) qs.set('sort', t.sort);
+  if (t.near_miss) qs.set('near_miss', '1');
   const data = await api('/api/tried?' + qs.toString());
   t.entries = data.entries || [];
   t.path = data.path || '';
@@ -1106,6 +1118,7 @@ async function renderTriedTab() {
           ${['all', 'lead', 'dead', 'untested'].map(v =>
             `<button class="sm ${t.verdict === v ? 'primary' : ''}" data-fv="${v}">${v.toUpperCase()}</button>`
           ).join('')}
+          <button class="sm ${t.near_miss ? 'primary' : ''}" id="flt-tried-near-miss">NEAR-MISS</button>
         </div>
         <input id="tl-page" type="text" value="${esc(t.page)}" placeholder="Page #" style="width:90px">
         <input id="tl-q" type="text" value="${esc(t.q)}" placeholder="Search hash, CLI, plaintext, notes…" style="flex:1;min-width:200px">
@@ -1140,6 +1153,7 @@ async function renderTriedTab() {
                   <td style="font-family:var(--mono);font-size:11.5px;white-space:nowrap">${esc((e.last_tried || '').replace('T', ' ').slice(0, 19))}</td>
                   <td style="min-width:280px;max-width:520px">
                     <div style="font-family:var(--mono);font-size:11.5px;color:var(--green-muted);margin-bottom:4px;word-break:break-all">${esc(e.recipe_cli)}</div>
+                    ${e.near_miss ? `<div style="margin-bottom:4px"><span class="pill near-miss">NEAR-MISS${e.near_miss_info?.hint_kind ? ' · ' + esc(e.near_miss_info.hint_kind) : ''}</span></div>` : ''}
                     <pre class="raw-out" style="max-height:110px;padding:7px 9px;font-size:12px">${esc(e.top_plaintext || '')}</pre>
                     <div class="row" style="margin-top:6px">
                       <input class="tl-note" data-hash="${esc(e.hash)}" type="text" value="${esc(e.notes || '')}" placeholder="Notes…" style="flex:1;padding:4px 8px;font-size:12px">
@@ -1162,6 +1176,8 @@ async function renderTriedTab() {
   `;
 
   $$('[data-fv]').forEach(b => b.onclick = () => { t.verdict = b.dataset.fv; renderTriedTab(); });
+  const nmBtn = $('#flt-tried-near-miss');
+  if (nmBtn) nmBtn.onclick = () => { t.near_miss = !t.near_miss; renderTriedTab(); };
   $('#btn-tried-refresh').onclick = () => renderTriedTab();
   $('#tl-sort').onchange = (e) => { t.sort = e.target.value; renderTriedTab(); };
   let timer;

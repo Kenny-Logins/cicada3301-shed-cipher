@@ -49,7 +49,7 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `lpknife/tried_log.json` | Persistent tried-methods log shared by CLI (`--skip-tried`, `log`) and Workbench UI |
 | `lpknife/user_presets.json` | Server-side user-saved chain presets for the Workbench UI (separate from `tried_log.json`) |
 | `workbench/` | Local LPKnife Workbench web UI (`server.py`, `static/{index.html,style.css,app.js,logo.png}`) |
-| `lpknife/lpk/` | lpknife library (steps, engine, scoring, sweeps, wizard, selftest) |
+| `lpknife/lpk/` | lpknife library (steps, engine, scoring, near-miss IoC flag, sweeps, wizard, selftest) |
 | `lpknife/presets/` | JSON presets |
 | `lpknife/plugins/` | Auto-loaded plugins, listed below |
 | `lpknife/plugins/example_plugin.py` | Template plugin (step `mirror_pairs`) |
@@ -128,6 +128,7 @@ python3 lpknife.py run --pages 37 --step bytes:enc=index_hex_text --sweep interc
 python3 lpknife.py run --pages 29 --step bytes:enc=index_hex_text --step "xor:file=interconnectedness;offset=3759392" --rank magic
 python3 lpknife.py replay lpk_runs/<folder> <id>      # recompute one logged result; prints "replay matches log: True"
 python3 lpknife.py run --pages 70-74 --step atbash --include-solved   # opt in to already-solved pages
+python3 lpknife.py run --pages 37 --step reverse --near-miss         # print near-miss outputs in full
 
 # unwrap plugin (page 29 atbash, 761 at offset 935953 has a forward segment)
 python3 lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text --step "xor:file=761;offset=935953" --step unwrap_jpeg --log all
@@ -158,6 +159,8 @@ Add `--concat`, `--runes 0:128`,
 Output: each run writes a folder under `lpknife/lpk_runs/` (or `--out DIR`) with `summary.md`,
 `results.jsonl` (every output when `--log all`), `top.json`, `config.json`; sweeps write `sweep.jsonl`.
 Large runs ask first; `--dry-run` prints the estimate, `--yes` skips the question.
+
+**Near-miss flag.** Every scored output is checked for garbled text (quad below −6.20) whose IoC still looks English. Matching rows are tagged `NEAR-MISS ioc=…` with a hint (`transposition`, `substitution`, or `polyalphabetic`). The English band is calibrated from solved Liber Primus plaintext and Gutenberg letter counts; that calibration is not a scan of solved pages, and the solved-page guard is unchanged. Length below 50 is not flagged. `--near-miss` prints every flagged output in full; the run always prints the count. Nothing is dropped. Workbench results show the same badge and a **Near-misses only** filter.
 
 ## Adding an lpknife step or plugin
 
