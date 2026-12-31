@@ -190,6 +190,8 @@ def main(argv=None):
     add_crib_parsers(sub)
     from .modelfit_cli import add_modelfit_parser
     add_modelfit_parser(sub)
+    from .search_cli import add_search_parser
+    add_search_parser(sub)
     a = ap.parse_args(argv)
     try:
         if a.cmd == 'list':
@@ -214,6 +216,11 @@ def main(argv=None):
         elif a.cmd == 'modelfit':
             from .modelfit_cli import handle_modelfit
             rc = handle_modelfit(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'search':
+            from .search_cli import handle_search
+            rc = handle_search(a)
             if rc:
                 sys.exit(rc)
         elif a.cmd == 'ui':
