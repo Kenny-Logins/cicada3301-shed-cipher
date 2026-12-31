@@ -52,6 +52,9 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `lpknife/lpk/` | lpknife library (steps, engine, scoring, near-miss IoC flag, sweeps, wizard, selftest, per-loop skip stack) |
 | `lpknife/lpk/stack.py` | Public API: `per_loop_skip_stack`, `rank_per_loop_skip_stack` |
 | `lpknife/stack_synth_test.py` | Tests for the per-loop skip stack |
+| `lpknife/runkey_texts/` | Public-domain running-key texts; drop a `.txt` to add one |
+| `lpknife/lpk/runkey.py`, `runkey_lib.py`, `continue_key.py`, `cluster.py` | Running-key sweep, library, cross-page continuation, page clustering |
+| `lpknife/runkey_synth_test.py` | Tests for running keys, continuation and clustering |
 | `lpknife/presets/` | JSON presets |
 | `lpknife/plugins/` | Auto-loaded plugins, listed below |
 | `lpknife/plugins/example_plugin.py` | Template plugin (step `mirror_pairs`) |
@@ -137,6 +140,13 @@ python3 lpknife.py run --pages 37 --step "stack:keys=SHEDOUROWN+SHEDOUROWN;modes
 python3 lpknife.py stack --pages 65 --keys SHEDOUROWN+SHEDOUROWN --modes sub+add --offsets 0+3 --policy every --r 0 --baseline 200 --seed 3301
 python3 stack_synth_test.py                 # must end with: SYNTHETIC PASS
 
+# running-key library, continuation, clustering
+python3 lpknife.py runkey --list
+python3 lpknife.py runkey --pages 37 --texts liber_al --modes sub --skip none --baseline 4 --stride 20
+python3 lpknife.py cluster --pages unsolved
+python3 lpknife.py run --pages 16+17 --continue-key --step "vigenere:key=DIVINITY;op=sub"
+python3 runkey_synth_test.py                # must end with: SYNTHETIC PASS
+
 # unwrap plugin (page 29 atbash, 761 at offset 935953 has a forward segment)
 python3 lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text --step "xor:file=761;offset=935953" --step unwrap_jpeg --log all
 python3 unwrap_synth_test.py                # must end with: SYNTHETIC PASS
@@ -191,10 +201,10 @@ With `fan=True` it returns a list of `(extra_params, Stream)`, one output per it
 
 ## Testing before commit
 
-All four must pass before any commit that touches code:
+All of these must pass before any commit that touches code:
 
 ```bash
-cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py
+cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 runkey_synth_test.py
 ```
 Also run `python3 workbench/test_overlay_export.py` from the repo root.
 

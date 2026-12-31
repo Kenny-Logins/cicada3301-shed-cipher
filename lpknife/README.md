@@ -284,6 +284,29 @@ Chance baselines are information only. Nothing is dropped.
 python3 stack_synth_test.py    # must end with: SYNTHETIC PASS
 ```
 
+## Running-key library, key continuation, and page clustering
+
+Public-domain texts live in `runkey_texts/`. Each file is transliterated to Gematria Primus indices. Drop another `.txt` in that folder to add a key. `lp_solved` is the known solved Liber Primus plaintext, used only as a key source. Cicada 2012-2014 puzzle messages are omitted because they are not clearly public domain. Source and licence notes are in `runkey_texts/catalog.json`.
+
+```bash
+python3 lpknife.py runkey --list
+python3 lpknife.py runkey --pages unsolved --texts all --modes sub,add,beaufort --skip none,f --stride 1 --baseline 20 --seed 3301 --workers 4
+python3 lpknife.py runkey --pages 37 --texts liber_al --modes sub --skip none --baseline 4
+python3 lpknife.py run --pages 37 --step "runkey:text=emerson_self_reliance;offset=0..50;op=sub;skip=none"
+python3 lpknife.py run --pages 16+17+18 --continue-key --step "runkey:text=liber_al;offset=0;op=sub"
+python3 lpknife.py stack --pages 16+17 --keys DIVINITY --modes sub --policy none --continue-key
+python3 lpknife.py cluster --pages unsolved
+python3 runkey_synth_test.py    # must end with: SYNTHETIC PASS
+```
+
+The sweep scores every offset (or every `--stride` offsets) for each text, mode and skip setting. `--skip f` leaves ciphertext F unchanged and does not advance the key. Ranking uses a shuffled copy of the same key, same length, same max-over-sweep rule, and reports a per-page z-score and percentile. Baselines are information only. Every scored offset is kept in the sweep arrays; the CLI prints the top decrypts in full.
+
+`--continue-key` joins the selected pages in order and lets the keystream continue instead of restarting on each page. Separators stay on their pages. A skip rune still does not consume a key symbol after the join. `run --continue-key` does the same for keyed chain steps. `stack --continue-key` continues each loop key across the join.
+
+`cluster` groups pages by IoC, periodic IoC, doublet rate, unigram and difference profiles, plus pairwise cross-IoC / Friedman-style comparisons. It prints the assignments, the full pairwise matrix, and a short report.
+
+Solved master pages 1-15, 72 and 73 stay excluded from `runkey` and `cluster` unless `--include-solved` is passed. Using solved plaintext as a key is allowed.
+
 ## Adding your own step
 
 Drop a .py file in plugins/ (see plugins/example_plugin.py):

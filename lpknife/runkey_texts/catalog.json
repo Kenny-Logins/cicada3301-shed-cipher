@@ -1,0 +1,101 @@
+{
+  "note": "Running-key library for LPKnife. Only public-domain texts. Drop another .txt in this folder to add a key; it is picked up automatically. Transliteration to Gematria Primus is done at load time.",
+  "texts": [
+    {
+      "id": "emerson_self_reliance",
+      "title": "Self-Reliance",
+      "author": "Ralph Waldo Emerson",
+      "file": "emerson_self_reliance.txt",
+      "year": 1841,
+      "source": "Project Gutenberg eBook #16643, Essays by Ralph Waldo Emerson (Essays: First Series). Essay text only; editorial notes removed.",
+      "licence": "Public domain in the United States (published 1841). The Project Gutenberg transcription is distributed under the Project Gutenberg License."
+    },
+    {
+      "id": "blake_marriage",
+      "title": "The Marriage of Heaven and Hell",
+      "author": "William Blake",
+      "file": "blake_marriage.txt",
+      "year": 1790,
+      "source": "Project Gutenberg eBook #45315. Gutenberg edition follows the 1906 John W. Luce printing of Blake's 1790 work.",
+      "licence": "Public domain in the United States (Blake died 1827; work published 1790). Project Gutenberg License applies to the transcription."
+    },
+    {
+      "id": "blake_songs",
+      "title": "Songs of Innocence and of Experience",
+      "author": "William Blake",
+      "file": "blake_songs.txt",
+      "year": 1794,
+      "source": "Project Gutenberg eBook #1934.",
+      "licence": "Public domain in the United States (published 1789/1794). Project Gutenberg License applies to the transcription."
+    },
+    {
+      "id": "agrippa_book1",
+      "title": "Three Books of Occult Philosophy, Book I",
+      "author": "Henry Cornelius Agrippa, English translation by J.F. (John French)",
+      "file": "agrippa_book1.txt",
+      "year": 1651,
+      "source": "1651 London edition, J.F. translation. Plain text extracted from the Internet Archive scan/transcription of Book I (public-domain 1651 work). This is Book I only, not the full Three Books.",
+      "licence": "Public domain worldwide: published 1651; translator died 1657. The 1651 English translation is the public-domain text used here, not a modern copyrighted translation."
+    },
+    {
+      "id": "liber_al",
+      "title": "Liber AL vel Legis (The Book of the Law)",
+      "author": "Aleister Crowley",
+      "file": "liber_al.txt",
+      "year": 1909,
+      "source": "Wikisource transcription of Liber AL vel Legis, first published 1909. Includes Chapters I-III and the short Comment.",
+      "licence": "Public domain in the United States: first published 1909, before 1930. Jurisdiction caveat: copyright term outside the US follows the author's life (Crowley died 1947) plus the local term; confirm local law before redistributing outside the US. Wikisource text is also offered under CC BY-SA; the underlying 1909 work is the public-domain source."
+    },
+    {
+      "id": "tao_legge",
+      "title": "Tao Te Ching (Tao Teh King)",
+      "author": "Laozi, English translation by James Legge",
+      "file": "tao_legge.txt",
+      "year": 1891,
+      "source": "Project Gutenberg eBook #216, The Tao Teh King, or the Tao and its Characteristics, translated by James Legge.",
+      "licence": "Public domain in the United States (Legge translation published 1891; Legge died 1897). Project Gutenberg License applies to the transcription."
+    },
+    {
+      "id": "kjv_genesis",
+      "title": "Genesis, King James Version",
+      "author": "King James Bible translators",
+      "file": "kjv_genesis.txt",
+      "year": 1611,
+      "source": "Project Gutenberg eBook #10, The King James Version of the Bible. Genesis only.",
+      "licence": "Public domain in the United States. In the United Kingdom the KJV is under Crown letters patent; this repository uses the US public-domain status. Project Gutenberg License applies to the transcription."
+    },
+    {
+      "id": "kjv_revelation",
+      "title": "Revelation, King James Version",
+      "author": "King James Bible translators",
+      "file": "kjv_revelation.txt",
+      "year": 1611,
+      "source": "Project Gutenberg eBook #10, The King James Version of the Bible. Revelation only.",
+      "licence": "Public domain in the United States. In the United Kingdom the KJV is under Crown letters patent; this repository uses the US public-domain status. Project Gutenberg License applies to the transcription."
+    },
+    {
+      "id": "coleridge_mariner",
+      "title": "The Rime of the Ancient Mariner",
+      "author": "Samuel Taylor Coleridge",
+      "file": "coleridge_mariner.txt",
+      "year": 1798,
+      "source": "Project Gutenberg eBook #151.",
+      "licence": "Public domain in the United States (published 1798). Project Gutenberg License applies to the transcription."
+    },
+    {
+      "id": "lp_solved",
+      "title": "Liber Primus solved plaintext",
+      "author": "Liber Primus solved pages, decrypted with the known solutions already in LPKnife",
+      "virtual": true,
+      "kind": "gp_indices",
+      "source": "Generated at runtime from solved master pages 1-15, 72 and 73 using the known decrypt chains already used for IoC calibration. Using solved pages as a key source is allowed; scanning those pages still requires --include-solved.",
+      "licence": "The Liber Primus transcription in data/master.txt keeps its own terms (see data/README.md). The solved plaintext is derived from that transcription and the published solutions."
+    }
+  ],
+  "omitted": [
+    {
+      "id": "cicada_2012_2014_messages",
+      "reason": "Cicada 3301 puzzle message texts from 2012-2014 are not included. Their copyright status is unclear, and this public repository stores only texts that are public domain."
+    }
+  ]
+}

@@ -76,7 +76,7 @@ def load_all():
     global _loaded
     if _loaded:
         return
-    for m in ('steps_rep', 'steps_transform', 'steps_key', 'steps_stack', 'steps_reading', 'steps_bits', 'steps_primes', 'steps_text'):
+    for m in ('steps_rep', 'steps_transform', 'steps_key', 'steps_stack', 'steps_runkey', 'steps_reading', 'steps_bits', 'steps_primes', 'steps_text'):
         importlib.import_module('lpk.' + m)
     pdir = os.path.join(ROOT, 'plugins')
     if os.path.isdir(pdir):
