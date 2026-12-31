@@ -16,8 +16,10 @@ sys.path.insert(0, HERE)
 from lpk.core import Stream, load_all
 from lpk.data import load_unit, select_pages
 from lpk.nearmiss import (
-    GARBLED_QUAD, MIN_LEN, is_quad_pass, is_readable, is_readable_quad, short_quad_threshold,
+    GARBLED_QUAD, MIN_LEN, SHORT_PAGE_QUAD, is_quad_pass, is_readable, is_readable_quad,
+    readable_quad_threshold, short_quad_threshold,
 )
+from lpk.core import compile_steps, execute
 from lpk.nearmiss_stats import (
     compare_counts, conditional_binomial_upper, empty_counts, expectation_row, tally_flags,
 )
@@ -112,6 +114,13 @@ check('(b) readable needs English-like IoC once length allows',
       is_readable(-5.97, n=66, ioc=1.78, alphabet='gp29')
       and not is_readable(-5.97, n=66, ioc=1.04, alphabet='gp29')
       and not is_readable(-6.21, n=66, ioc=1.78, alphabet='gp29'))
+check('(b) length 50-99 also needs quad >= -6.10',
+      readable_quad_threshold(66) == SHORT_PAGE_QUAD
+      and readable_quad_threshold(100) == GARBLED_QUAD
+      and not is_readable(-6.1424, n=66, ioc=1.4872, alphabet='gp29')
+      and is_readable(-6.05, n=66, ioc=1.78, alphabet='gp29')
+      and is_readable(-6.15, n=100, ioc=1.78, alphabet='gp29')
+      and not is_readable(-6.15, n=66, ioc=1.78, alphabet='gp29'))
 check('(b) short texts use the length-aware quad threshold',
       short_quad_threshold(30, 'gp29') > GARBLED_QUAD
       and is_readable(short_quad_threshold(30, 'gp29'), n=30, alphabet='gp29')
@@ -143,6 +152,52 @@ check('(b) solved page 4 plaintext is readable',
       sc4.get('readable') is True and sc4.get('near_miss') is False
       and sc4.get('quad_pass') is True,
       f"quad={sc4.get('quad')} ioc={sc4.get('ioc')} readable={sc4.get('readable')}")
+plain140802 = _dec(p65, k65, 140802, 'beaufort', None)
+sc140802 = _score(_Stream('num', plain140802, mod=29, seps=s65, tag='rune', page=65))
+info140802 = sc140802.get('near_miss_info') or {}
+check('(b) page 65 beaufort offset 140802 is not readable',
+      sc140802.get('readable') is False and sc140802.get('quad_pass') is True
+      and sc140802.get('quad') is not None and abs(sc140802['quad'] + 6.1424) < 0.001
+      and sc140802.get('ioc') is not None and abs(sc140802['ioc'] - 1.4872) < 0.001,
+      f"quad={sc140802.get('quad')} ioc={sc140802.get('ioc')} readable={sc140802.get('readable')} "
+      f"zE={info140802.get('z_english')} zR={info140802.get('z_random')}")
+check('(b) page 65 x kjv_genesis readable count is 0 under the short-page quad floor',
+      scan65['readable'] == 0 and scan65['quad_pass'] == 48,
+      f"readable={scan65['readable']} quad_pass={scan65.get('quad_pass')}")
+
+solved_recipes = (
+    ([1], ['atbash']),
+    ([2, 3], ['vigenere:key=DIVINITY;op=sub;fskip=beam;beam=60']),
+    ([4], []),
+    ([5, 6, 7, 8], ['atbash', 'shift:b=3']),
+    ([9, 10, 11, 12], []),
+    ([13, 14], ['vigenere:key=FIRFUMFERENFE;op=sub;fskip=beam;beam=60']),
+    ([15], []),
+    ([72], ['stream:source=prime_minus_1;op=sub;fskip=beam;beam=60']),
+    ([73], []),
+)
+solved_runes = []
+solved_ok = True
+for pages, steps in solved_recipes:
+    vals, seps = load_unit(pages, include_solved=True)
+    start = _Stream('num', vals, mod=29, seps=seps)
+    out = start if not steps else next(execute(compile_steps(steps), start))[1]
+    sc = _score(out)
+    solved_runes.extend(out.data)
+    if not sc.get('readable'):
+        solved_ok = False
+check('(b) every solved page stays readable', solved_ok and len(solved_runes) == 2977,
+      f"runes={len(solved_runes)} ok={solved_ok}")
+fail_windows = 0
+n_windows = 0
+for i in range(0, len(solved_runes) - 66 + 1, 5):
+    n_windows += 1
+    scw = _score(_Stream('num', solved_runes[i:i + 66], mod=29))
+    if not scw.get('readable'):
+        fail_windows += 1
+check('(b) 16 of 583 solved 66-rune windows fail the readable rule',
+      n_windows == 583 and fail_windows == 16,
+      f"windows={n_windows} fail={fail_windows}")
 check('(b) expected-count estimate is close to the empirical random rate',
       null_rate is not None and emp_rate > 0
       and abs(null_rate - emp_rate) < 0.01,
@@ -217,6 +272,15 @@ check('(c) the all-row expected count is the sum of the variant expected counts'
           - sum((r['expectation']['near_miss'].get('expected') or 0)
                 for r in result['near_miss_rows'] if r.get('mode') != 'all')
       ) < 1e-9)
+check('(c) Bonferroni family size is every report row, including the all row',
+      result['near_miss_n_tests'] == len(result['near_miss_rows'])
+      and result['near_miss_rows'][0]['expectation']['near_miss'].get('n_tests')
+      == result['near_miss_n_tests'],
+      f"n_tests={result.get('near_miss_n_tests')} rows={len(result['near_miss_rows'])}")
+check('(c) the all-row test is the per-variant bootstrap, not a pooled binomial',
+      (result['near_miss_rows'][0]['expectation']['near_miss'].get('test') or '').startswith('parametric bootstrap')
+      and result['near_miss_rows'][0]['expectation']['near_miss'].get('p_raw') is not None
+      and result['near_miss_rows'][0]['expectation']['near_miss'].get('p_corrected') is not None)
 td.cleanup()
 
 # readable planted case through sweep_pages as well

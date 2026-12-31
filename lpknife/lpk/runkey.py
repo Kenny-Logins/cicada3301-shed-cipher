@@ -23,6 +23,7 @@ import numpy as np
 from .core import Stream
 from .nearmiss import (
     GARBLED_QUAD,
+    readable_quad_threshold,
     MAX_PERIOD,
     MIN_COL_LEN,
     MIN_LEN,
@@ -37,6 +38,7 @@ from .nearmiss import (
 )
 from .nearmiss_stats import (
     add_counts,
+    apply_family_correction,
     compare_counts,
     compare_summed_variants,
     empty_counts,
@@ -349,7 +351,7 @@ def _readable_mask(quads, like, n):
         if thr is None:
             return np.zeros(len(quads), dtype=bool)
         return scored & (quads >= float(thr))
-    return scored & (quads >= GARBLED_QUAD) & np.asarray(like, dtype=bool)
+    return scored & (quads >= readable_quad_threshold(n)) & np.asarray(like, dtype=bool)
 
 
 def _periodic_candidate_mask(plain, iocs, like, model):
@@ -731,7 +733,6 @@ def sweep_pages(units, texts='all', modes=None, skips=None, stride=1, baseline=2
         n_all += rec['n'] + rec.get('baseline_n', 0)
         by_page[rec['page']].append(rec)
 
-    n_tests = max(1, sum(1 for rec in reports if rec.get('n')))
     pages_out = []
     report_rows = []
     grand = empty_counts()
@@ -770,7 +771,7 @@ def sweep_pages(units, texts='all', modes=None, skips=None, stride=1, baseline=2
                                other=var.get('other', 0))
                 vnull = (null_counts.get('variants') or {}).get(
                     _variant_id(var.get('mode'), var.get('skip')), empty_counts())
-                vexp = compare_counts(vcounts, vnull, n_tests=n_tests)
+                vexp = compare_counts(vcounts, vnull, n_tests=1)
                 variant_exps.append(vexp)
                 variant_rows.append(dict(
                     page=u['label'], text_id=tr['text_id'], mode=var.get('mode'),
@@ -778,9 +779,9 @@ def sweep_pages(units, texts='all', modes=None, skips=None, stride=1, baseline=2
                     expectation=vexp, null_n=vnull.get('n', 0),
                 ))
             if variant_exps:
-                expectation = compare_summed_variants(variant_exps, n_tests=n_tests)
+                expectation = compare_summed_variants(variant_exps, n_tests=1, seed=int(seed))
             else:
-                expectation = compare_counts(pair_counts, null_counts, n_tests=n_tests)
+                expectation = compare_counts(pair_counts, null_counts, n_tests=1)
             tr['near_miss_expectation'] = expectation
             tr['near_miss_null'] = null_counts
             report_rows.append(dict(
@@ -792,6 +793,7 @@ def sweep_pages(units, texts='all', modes=None, skips=None, stride=1, baseline=2
                               continue_key=bool(continue_key),
                               near_miss_null=page_null or empty_counts()))
 
+    n_tests = apply_family_correction(report_rows)
     elapsed = time.perf_counter() - t_all
     return dict(
         pages=pages_out,

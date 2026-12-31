@@ -30,13 +30,16 @@ Z_ENGLISH_MAX = 3.0
 # Quad at or above the tried-log lead line. This is the quad-only gate.
 # ``quad_pass`` means quad is not None and quad >= GARBLED_QUAD.
 # Readable, everywhere in LPKnife, needs more than that gate:
-#   n >= MIN_LEN: quad_pass AND English-like IoC
+#   n >= 100: quad >= -6.20 AND English-like IoC
 #     (|z_english| <= 3 and z_random >= 3; bytes also need English-like entropy)
-#   n < MIN_LEN: a length-aware stricter quad threshold, calibrated so uniform
+#   50 <= n < 100: quad >= -6.10 AND the same IoC gate
+#   n < 50: a length-aware stricter quad threshold, calibrated so uniform
 #     random streams of that length and alphabet pass less than 1e-4 of the time.
 # A readable output is not a near-miss. A quad_pass output with ordinary IoC
 # is neither readable nor a near-miss.
 GARBLED_QUAD = CALIBRATION['lead_threshold']  # -6.20
+SHORT_PAGE_LEN = 100
+SHORT_PAGE_QUAD = -6.10
 SHORT_READABLE_PASS_MAX = 1e-4
 
 # Short readable quad thresholds for n = 8..49. Lengths below 8 have no
@@ -89,7 +92,7 @@ def short_quad_threshold(n, alphabet='gp29'):
     if n < 8:
         return None
     if n >= MIN_LEN:
-        return GARBLED_QUAD
+        return readable_quad_threshold(n)
     table = SHORT_QUAD_GP29 if alphabet == 'gp29' else SHORT_QUAD_LATIN26
     if n in table:
         return float(table[n])
@@ -98,11 +101,20 @@ def short_quad_threshold(n, alphabet='gp29'):
     return float(table[max(keys)])
 
 
+def readable_quad_threshold(n) -> float:
+    """Quad floor used by the readable test once length is at least MIN_LEN."""
+    n = int(n or 0)
+    if MIN_LEN <= n < SHORT_PAGE_LEN:
+        return SHORT_PAGE_QUAD
+    return GARBLED_QUAD
+
+
 def is_readable(quad, n=None, ioc=None, alphabet='gp29', english_like=None,
                 z_english=None, z_random=None) -> bool:
     """Single readable test used by score(), detect(), sweep, runkey, stack and search.
 
-    Length at least MIN_LEN: quad >= -6.20 and English-like IoC.
+    Length >= 100: quad >= -6.20 and English-like IoC.
+    Length 50..99: quad >= -6.10 and English-like IoC.
     Shorter texts: quad at least the length-aware short threshold.
     """
     if quad is None:
@@ -112,7 +124,7 @@ def is_readable(quad, n=None, ioc=None, alphabet='gp29', english_like=None,
     if n < MIN_LEN:
         thr = short_quad_threshold(n, alphabet)
         return thr is not None and q >= thr
-    if not is_quad_pass(q):
+    if q < readable_quad_threshold(n):
         return False
     if english_like is not None:
         return bool(english_like)
@@ -353,6 +365,8 @@ def calibration():
         min_len=MIN_LEN, min_col_len=MIN_COL_LEN,
         z_random_min=Z_RANDOM_MIN, z_english_max=Z_ENGLISH_MAX,
         garbled_quad=GARBLED_QUAD,
+        short_page_len=SHORT_PAGE_LEN,
+        short_page_quad=SHORT_PAGE_QUAD,
         short_readable_pass_max=SHORT_READABLE_PASS_MAX,
         short_quad_gp29=dict(SHORT_QUAD_GP29),
         short_quad_latin26=dict(SHORT_QUAD_LATIN26),
@@ -639,10 +653,17 @@ def detect(stream, sc=None):
         return info
     if not garbled:
         if readable:
-            info['reason'] = 'readable: quadgram is at least -6.20 and IoC is English-like'
+            info['reason'] = (
+                f'readable: quadgram is at least {readable_quad_threshold(n):.2f} and IoC is English-like'
+            )
+        elif quad is not None and float(quad) < readable_quad_threshold(n):
+            info['reason'] = (
+                f'quadgram is at least -6.20 but below the readable floor '
+                f'{readable_quad_threshold(n):.2f} for length {n}'
+            )
         else:
             info['reason'] = (
-                'quadgram is at least -6.20, but IoC is not English-like, so the output is not readable'
+                'quadgram clears the readable floor, but IoC is not English-like, so the output is not readable'
             )
         return info
     if like:

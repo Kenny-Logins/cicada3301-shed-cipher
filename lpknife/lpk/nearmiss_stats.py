@@ -14,6 +14,8 @@ from __future__ import annotations
 import math
 from typing import Iterable, List, Optional, Sequence
 
+import numpy as np
+
 # One-sided significance level before Bonferroni. Applied to the Poisson
 # upper tail of the observed count given the null expected count.
 ALPHA = 0.05
@@ -207,6 +209,7 @@ def expectation_row(observed: int, n_outputs: int, null_hits: int, null_n: int,
         observed=observed, n_outputs=n_outputs, null_hits=null_hits, null_n=null_n,
         null_rate=null_rate, expected=expected, expected_decision=expected_decision,
         ratio=ratio, p_poisson=p_point, p_conditional=p_cond, p_decision=p_decision,
+        p_raw=p_decision, p_corrected=p_bonf,
         p_bonferroni=p_bonf, n_tests=n_tests, alpha=alpha, alpha_bonferroni=alpha_b,
         verdict=verdict, used_rate_upper_bound=used_bound, underpowered=underpowered,
         cap_reached=bool(cap_reached), min_null_hits=int(min_null_hits or 0),
@@ -234,13 +237,50 @@ def compare_counts(observed: dict, null_counts: dict, n_tests: int = 1,
     return out
 
 
+COMBINED_DRAWS = 20000
+COMBINED_SEED = 3301
+
+
+def combined_bootstrap_upper(variant_rows: Sequence[dict], n_draws: int = COMBINED_DRAWS,
+                             seed: int = COMBINED_SEED) -> Optional[float]:
+    """Upper-tail p-value for a sum of independent variant counts.
+
+    Each variant keeps its own null sample. The null rate is drawn from the
+    Beta(hits+1, n-hits+1) posterior, then the observed count is drawn from
+    Poisson(rate * outputs). The p-value is the share of draws whose simulated
+    total is at least the observed total, with add-one smoothing. Seeded and
+    deterministic. This does not pool hits across unequal null sample sizes.
+    """
+    rows = [r for r in variant_rows if int(r.get('null_n') or 0) > 0]
+    if not rows:
+        return None
+    observed = sum(int(r.get('observed') or 0) for r in rows)
+    if observed <= 0:
+        return 1.0
+    rng = np.random.default_rng(int(seed))
+    exceed = 0
+    draws = max(1, int(n_draws))
+    for _ in range(draws):
+        total = 0
+        for r in rows:
+            hits = int(r.get('null_hits') or 0)
+            null_n = int(r.get('null_n') or 0)
+            n_outputs = int(r.get('n_outputs') or 0)
+            rate = float(rng.beta(hits + 1.0, max(0, null_n - hits) + 1.0))
+            total += int(rng.poisson(rate * n_outputs))
+        if total >= observed:
+            exceed += 1
+    return (exceed + 1.0) / (draws + 1.0)
+
+
 def compare_summed_variants(variant_expectations: Sequence[dict], n_tests: int = 1,
-                            alpha: float = ALPHA) -> dict:
+                            alpha: float = ALPHA, seed: int = COMBINED_SEED) -> dict:
     """All-row comparison: expected counts are the sum of the per-variant expected counts.
 
-    Each variant has its own null sample, so the all-row decision uses the
-    Poisson upper tail of the observed sum given that summed expected count.
-    Per-variant rows keep the conditional binomial test.
+    The decision p-value is a parametric bootstrap. Each variant's null rate is
+    drawn from its own Beta posterior, then a Poisson count is drawn for that
+    variant's output count. The simulated totals are compared with the observed
+    sum. Per-variant rows keep the conditional binomial test.
     """
     n_tests = max(1, int(n_tests))
     alpha = float(alpha)
@@ -258,6 +298,7 @@ def compare_summed_variants(variant_expectations: Sequence[dict], n_tests: int =
         n_outputs = sum(int(r.get('n_outputs') or 0) for r in rows)
         expected = sum(float(r.get('expected') or 0.0) for r in rows)
         expected_decision = sum(float(r.get('expected_decision') or 0.0) for r in rows)
+        # Descriptive totals only. The decision does not treat these as one pooled sample.
         null_hits = sum(int(r.get('null_hits') or 0) for r in rows)
         null_n = sum(int(r.get('null_n') or 0) for r in rows)
         used_bound = any(r.get('used_rate_upper_bound') for r in rows)
@@ -266,9 +307,7 @@ def compare_summed_variants(variant_expectations: Sequence[dict], n_tests: int =
         p_point = poisson_upper_tail(observed, expected) if expected > 0 else (
             1.0 if observed <= 0 else 0.0
         )
-        p_decision = poisson_upper_tail(observed, expected_decision) if expected_decision > 0 else (
-            1.0 if observed <= 0 else 0.0
-        )
+        p_decision = combined_bootstrap_upper(rows, seed=seed)
         p_bonf = None if p_decision is None else min(1.0, p_decision * n_tests)
         ratio = None if expected <= 0 else (observed / expected)
         above = (
@@ -279,20 +318,72 @@ def compare_summed_variants(variant_expectations: Sequence[dict], n_tests: int =
         )
         out[key] = dict(
             observed=observed, n_outputs=n_outputs, null_hits=null_hits, null_n=null_n,
-            null_rate=None if null_n <= 0 else (null_hits / null_n),
+            null_rate=None,
             expected=expected, expected_decision=expected_decision, ratio=ratio,
             p_poisson=p_point, p_conditional=None, p_decision=p_decision,
+            p_raw=p_decision, p_corrected=p_bonf,
             p_bonferroni=p_bonf, n_tests=n_tests, alpha=alpha,
             alpha_bonferroni=alpha / n_tests,
             verdict=VERDICT_ABOVE if above else VERDICT_CHANCE,
             used_rate_upper_bound=used_bound, underpowered=False,
             cap_reached=cap_reached, min_null_hits=min_null_hits,
-            test='poisson on summed per-variant expected counts',
+            test='parametric bootstrap over per-variant Beta posteriors',
+            draws=COMBINED_DRAWS, seed=int(seed),
         )
         observed_all[key] = observed
     out['observed'] = observed_all
-    out['null'] = dict(summed=True)
+    out['null'] = dict(summed=True, pooled_rate=False)
     return out
+
+
+def apply_family_correction(rows: Sequence[dict], alpha: float = ALPHA) -> int:
+    """Bonferroni-correct every decision test in ``rows`` and refresh verdicts.
+
+    The family is every report row in the run: each page/text pair times its
+    mode/skip variants, plus the combined all row. The same family size is
+    applied to the near-miss test and to the readable, poly, other and
+    quad_pass tests on those rows. Returns the family size.
+    """
+    keys = ('near_miss', 'polyalphabetic', 'other', 'readable', 'quad_pass')
+    family_rows = []
+    for row in rows:
+        exp = row.get('expectation') or {}
+        part = exp.get('near_miss') or {}
+        if part.get('p_decision') is None and part.get('verdict') == VERDICT_NO_NULL:
+            continue
+        if not exp:
+            continue
+        family_rows.append(row)
+    n_tests = max(1, len(family_rows))
+    tests = []
+    for row in family_rows:
+        exp = row.get('expectation') or {}
+        for key in keys:
+            part = exp.get(key) or {}
+            if part.get('p_decision') is None:
+                continue
+            tests.append(part)
+    for part in tests:
+        raw = part.get('p_decision')
+        corrected = None if raw is None else min(1.0, float(raw) * n_tests)
+        part['p_raw'] = raw
+        part['p_corrected'] = corrected
+        part['p_bonferroni'] = corrected
+        part['n_tests'] = n_tests
+        part['alpha_bonferroni'] = float(alpha) / n_tests
+        observed = int(part.get('observed') or 0)
+        expected = part.get('expected')
+        expected_decision = part.get('expected_decision')
+        above = (
+            corrected is not None
+            and expected is not None
+            and observed > expected
+            and (expected_decision is None or observed > expected_decision)
+            and corrected < float(alpha)
+        )
+        if part.get('verdict') != VERDICT_NO_NULL:
+            part['verdict'] = VERDICT_ABOVE if above else VERDICT_CHANCE
+    return n_tests
 
 
 def format_p(p) -> str:
@@ -322,7 +413,7 @@ def format_expected(expected) -> str:
 def summary_header() -> str:
     return (
         'page  text  mode  skip  outputs  quad_pass  readable  near_miss  poly  other  '
-        'null_n  null_hits  expected  expected_decision  ratio  p_poisson  p_bonferroni  verdict'
+        'null_n  null_hits  expected  expected_decision  ratio  p_raw  p_corrected  verdict'
     )
 
 
@@ -340,7 +431,7 @@ def format_summary_line(row: dict) -> str:
         f"{format_expected(total.get('expected'))}  "
         f"{format_expected(total.get('expected_decision'))}  "
         f"{format_ratio(total.get('ratio'))}  "
-        f"{format_p(total.get('p_poisson'))}  {format_p(total.get('p_bonferroni'))}  "
+        f"{format_p(total.get('p_raw', total.get('p_decision')))}  {format_p(total.get('p_corrected', total.get('p_bonferroni')))}  "
         f"{total.get('verdict', VERDICT_NO_NULL)}"
     )
 
@@ -350,18 +441,21 @@ def format_report(rows: Sequence[dict], n_tests: int, alpha: float = ALPHA,
     """Human-readable observed-vs-expected table. Neutral wording."""
     lines = [
         'Near-miss counts versus chance (information only; every output is kept).',
-        f'Significance: conditional binomial test, alpha={alpha}, Bonferroni over {n_tests} '
-        f'page/text pair(s) so the per-pair threshold is {alpha / max(1, n_tests):.6g}.',
-        'A pair is labelled "above chance" only when the observed near-miss count '
-        'exceeds the expected count and the Bonferroni-adjusted p-value is below alpha. '
-        'Otherwise the pair is labelled "consistent with chance".',
-        'The decision p-value is a conditional binomial test of the observed count '
-        'against the null hits, which accounts for uncertainty in the estimated null rate. '
-        'The Poisson upper tail is also printed; it treats the expected count as known.',
-        'Readable means quad >= -6.20 AND English-like IoC when length is at least 50 '
-        '(|z_english| <= 3 and z_random >= 3). Shorter texts need the length-aware '
-        'quad threshold in lpk.nearmiss. quad_pass is the old quad-only count. '
-        'A readable output is not a near-miss.',
+        f'Significance: alpha={alpha}, Bonferroni over {n_tests} tests '
+        f'(each page/text pair, each mode/skip variant, and the combined all row) '
+        f'so the corrected threshold is {alpha / max(1, n_tests):.6g}.',
+        'A row is labelled "above chance" only when the observed count exceeds the '
+        'expected count and the Bonferroni-corrected p-value is below alpha. '
+        'Otherwise the row is labelled "consistent with chance". Raw p and corrected p '
+        'are both printed.',
+        'Per-variant decision p-values are conditional binomial tests. The all-row '
+        'decision p-value is a parametric bootstrap: each variant\'s null rate is drawn '
+        'from its own Beta posterior, then a Poisson count is drawn for that variant. '
+        'The all row does not pool null hits across unequal sample sizes.',
+        'Readable means English-like IoC (|z_english| <= 3 and z_random >= 3) and '
+        'quad >= -6.20 when length is at least 100, or quad >= -6.10 when length is '
+        '50 to 99. Shorter texts need the length-aware quad threshold in lpk.nearmiss. '
+        'quad_pass is the old quad-only count (quad >= -6.20). A readable output is not a near-miss.',
         f'Null sample: one shuffled-ciphertext sample per (mode, skip) variant, '
         f'seed={seed}. The all row expected count is the sum of the per-variant '
         f'expected counts.'
@@ -383,8 +477,8 @@ def format_report(rows: Sequence[dict], n_tests: int, alpha: float = ALPHA,
                 f"null_hits={part.get('null_hits')}  null_n={part.get('null_n')}  "
                 f"null_rate={part.get('null_rate')}  expected={format_expected(part.get('expected'))}  "
                 f"ratio={format_ratio(part.get('ratio'))}  p={format_p(part.get('p_poisson'))}  "
-                f"p_decision={format_p(part.get('p_decision'))}  "
-                f"p_bonf={format_p(part.get('p_bonferroni'))}  {part.get('verdict')}"
+                f"p_raw={format_p(part.get('p_raw', part.get('p_decision')))}  "
+                f"p_corrected={format_p(part.get('p_corrected', part.get('p_bonferroni')))}  {part.get('verdict')}"
             )
             if part.get('used_rate_upper_bound'):
                 lines.append(
@@ -410,8 +504,8 @@ def tsv_rows(rows: Sequence[dict]) -> str:
     header = [
         'page', 'text_id', 'mode', 'skip', 'outputs', 'quad_pass', 'readable', 'near_miss',
         'polyalphabetic', 'other', 'null_n', 'null_hits', 'null_rate',
-        'expected', 'expected_decision', 'ratio', 'p_poisson', 'p_decision',
-        'p_bonferroni', 'n_tests', 'verdict',
+        'expected', 'expected_decision', 'ratio', 'p_poisson', 'p_raw', 'p_decision',
+        'p_corrected', 'p_bonferroni', 'n_tests', 'verdict',
         'poly_observed', 'poly_expected', 'poly_p_bonferroni', 'poly_verdict',
         'other_observed', 'other_expected', 'other_p_bonferroni', 'other_verdict',
     ]
@@ -440,7 +534,9 @@ def tsv_rows(rows: Sequence[dict]) -> str:
             total.get('expected_decision', ''),
             total.get('ratio', ''),
             total.get('p_poisson', ''),
+            total.get('p_raw', total.get('p_decision', '')),
             total.get('p_decision', ''),
+            total.get('p_corrected', total.get('p_bonferroni', '')),
             total.get('p_bonferroni', ''),
             total.get('n_tests', ''),
             total.get('verdict', ''),
