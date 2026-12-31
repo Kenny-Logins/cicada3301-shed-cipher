@@ -284,6 +284,42 @@ Chance baselines are information only. Nothing is dropped.
 python3 stack_synth_test.py    # must end with: SYNTHETIC PASS
 ```
 
+## Crib dragging, key forensics, and sequence identification
+
+Slide a crib across a page (or a set of pages). At each position and mode (`sub` = c−k, `add` = c+k, `beaufort` = k−c, mod 29) LPKnife derives the key segment the crib implies. Word separators can be ignored (`--align any`), used as start positions (`--align word`), or required to match the crib's spaces (`--phrase`). `--fskip all` treats `--skip-rune` (default 0 = F) as a pass-through that does not advance the key.
+
+Default cribs: A WARNING, WELCOME, PILGRIM, INSTAR, DIVINITY, CIRCUMFERENCE, PRIMES, TOTIENT, KOAN, PARABLE, EMERGE, SACRED, WISDOM, THE. Supply your own with `--crib`.
+
+Each derived key is scored for constant / repeating / arithmetic structure, sequence-identifier hits, English-ness and prime-value readings, and agreement with neighbouring placements. Ranking uses a z-score and p-value against random keys of the **same length**, so a long crib is not favoured just for being long. Scores never drop a placement.
+
+The solved-page guard applies: masters 1–15, 72 and 73 stay excluded unless `--include-solved` is passed. Solved plaintext may still be used as test data.
+
+```bash
+python3 lpknife.py crib --pages 37 --crib WELCOME --modes sub,add,beaufort --baseline 400 --seed 3301
+python3 lpknife.py crib --pages unsolved --cribs default --fskip none,all --out /tmp/crib_unsolved
+python3 lpknife.py crib --pages 4 --crib WISDOM --include-solved
+python3 lpknife.py seqid 2 3 5 7 11 13 17
+python3 lpknife.py seqid --mod 29 1 2 4 6 10 12 16
+python3 lpknife.py run --pages 37 --step "crib_drag:crib=WELCOME;mode=sub;pos=0"
+```
+
+Python API (from `lpknife/`):
+
+```python
+from lpk.crib import crib_drag_pages, drag_crib, DEFAULT_CRIBS
+from lpk.seqid import identify
+
+result = crib_drag_pages('37', cribs=['WELCOME'], modes=['sub'], baseline_trials=400, seed=3301)
+# result['placements'] every placement; result['ranked'] by surprise_z; nothing dropped
+print(identify([2, 3, 5, 7, 11, 13])['matches'][0])
+```
+
+`seqid` matches offsets, mod m, first differences and ratios against primes, prime gaps, φ(n), φ(p), primes−1, Fibonacci/Lucas, squares/triangulars, GP prime values and running sums, digits of π/e/φ/√2, and a bundled OEIS subset (`lpknife/data/oeis_subset.txt.gz`, CC BY-SA 4.0; see `lpknife/data/README.md`).
+
+```bash
+python3 crib_synth_test.py    # must end with: SYNTHETIC PASS
+```
+
 ## Adding your own step
 
 Drop a .py file in plugins/ (see plugins/example_plugin.py):
