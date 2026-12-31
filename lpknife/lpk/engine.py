@@ -519,7 +519,9 @@ def run_sweep(c, us, outdir, quiet):
                     near_misses.append(dict(hit, id=rid, pages=u['pages'], unit=u['label'],
                                             pipeline=pname, steps=steps, sweep=cfg))
                 md += [f"## #{rid} page {u['label']} {chain(steps)} {res['op']} {res['key']} offsets {res['offsets'][0]}:{res['offsets'][1]} ({res['length']} bytes)", '',
-                       f"Near-misses: {n_nm} (garbled output with English-like IoC; hint only, nothing dropped).",
+                       f"Near-misses: {n_nm} (polyalphabetic {int(res.get('near_miss_polyalphabetic') or 0)}, "
+                       f"other {int(res.get('near_miss_other') or 0)}; garbled output with English-like IoC; "
+                       f"hint only, nothing dropped).",
                        '| signature | found (any position) | expected by chance |', '|---|---|---|']
                 md += [f"| {n} | {v['count']:,} | {v['expected_by_chance']:.3g} |" for n, v in res['magic'].items() if v['count']]
                 for n, v in res['magic'].items():
@@ -553,7 +555,8 @@ def run_sweep(c, us, outdir, quiet):
                     if first:
                         print('signature hits [name, key offset, position] (all stored ones are in sweep.jsonl):', first)
                     print(f"page {u['label']} {chain(steps)} {res['op']} {res['key']}: signatures {found}\n  best offset {b['offset']} score {b['score']:.3f}\n  text {b['text']}\n  hex  {b['hex']}")
-                    print(f"  Near-misses: {n_nm}")
+                    print(f"  Near-misses: {n_nm} (polyalphabetic {int(res.get('near_miss_polyalphabetic') or 0)}, "
+                          f"other {int(res.get('near_miss_other') or 0)})")
                     if stored_nm and (c.get('near_miss') or n_nm <= 10):
                         for h in stored_nm:
                             print(f"  offset {h['offset']} {near_miss_tag(h)}\n  text {h['text']}\n  hex  {h['hex']}")
@@ -562,6 +565,10 @@ def run_sweep(c, us, outdir, quiet):
                         for h in stored_nm[:10]:
                             print(f"  offset {h['offset']} {near_miss_tag(h)}\n  text {h['text']}\n  hex  {h['hex']}")
     md.insert(3, f"Near-misses: {near_miss_count} (garbled output with English-like IoC; hint only, nothing dropped).")
+    # TODO: generic --sweep does not yet estimate a per-page null near-miss rate.
+    # The reusable observed-vs-expected helpers live in lpk.nearmiss_stats; the
+    # running-key sweep already reports them. Stack ranking and unknown-key
+    # search can call the same helpers.
     if errors:
         md += ['## Errors'] + [f'- {k} (x{v})' for k, v in errors.items()]
         print('errors:', errors)

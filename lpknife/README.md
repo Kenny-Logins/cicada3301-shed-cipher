@@ -214,7 +214,7 @@ The English IoC band is measured, not guessed:
 
 A flag requires length at least 50, IoC at least 3 random-spreads above 1.0, IoC within 3 English spreads of the calibrated mean, and a poor quadgram score. Readable English is not a near-miss. Each flagged row also reports `z_random` and `z_english`. Hints (labelled as hints): matching unigrams → transposition; English-like IoC with a mismatched labelled profile → substitution or shift; English-like IoC by column at a small period → leftover polyalphabetic layer.
 
-Bits, hex and raw bytes are covered where that is meaningful. Bit streams are packed to bytes and hex is decoded first. If the payload is letter-like, the Latin detector runs on those letters. Otherwise byte-level IoC and entropy are compared with an English-ASCII calibration measured from solved-page Latin (and Gutenberg letter counts mapped onto A–Z bytes). Offset sweeps (`--sweep`) score every candidate offset the same way and report `Near-misses: N`; `--near-miss` prints the stored sweep hits in full.
+Bits, hex and raw bytes are covered where that is meaningful. Bit streams are packed to bytes and hex is decoded first. If the payload is letter-like, the Latin detector runs on those letters. Otherwise byte-level IoC and entropy are compared with an English-ASCII calibration measured from solved-page Latin (and Gutenberg letter counts mapped onto A–Z bytes). Offset sweeps (`--sweep`) score every candidate offset the same way and report `Near-misses: N`, split into polyalphabetic and other hints; `--near-miss` prints the stored sweep hits in full. Running-key sweeps count every near-miss and compare the count with a shuffled-ciphertext null; see [Running-key near-miss counts versus chance](#running-key-near-miss-counts-versus-chance).
 
 ```bash
 python3 lpknife.py run --pages 37 --step reverse --near-miss
@@ -403,6 +403,25 @@ python3 runkey_synth_test.py    # must end with: SYNTHETIC PASS
 ```
 
 The sweep scores every offset (or every `--stride` offsets) for each text, mode and skip setting. `--skip f` leaves ciphertext F unchanged and does not advance the key. Ranking uses a shuffled copy of the same key, same length, same max-over-sweep rule, and reports a per-page z-score and percentile. Baselines are information only. Every scored offset is kept in the sweep arrays; the CLI prints the top decrypts in full.
+
+### Running-key near-miss counts versus chance
+
+A single top near-miss hid how common the flag is. On master page 69 against KJV Genesis, one printed near-miss (Beaufort, offset 111836, quad −6.5593, IoC 1.0467, period-3 column IoC 1.394, polyalphabetic hint) sat among 259 flagged outputs out of 848,307 decrypts for that page/text pair. An offline scan of 55 unsolved pages × 10 texts (192,518,370 outputs) found 0 readable decrypts, 67,812 near-misses with the polyalphabetic hint and 85,901 other near-misses. Per-page flag rates ran from about 5×10⁻⁶ (page 51) to about 8×10⁻³ (pages 65, 67 and 71). Those short pages raise 20–28k non-polyalphabetic flags against every text, which tracks the page's own rune statistics. Per text the rate is flat at about 0.08%.
+
+`runkey` now counts every near-miss, not only the top-scoring one.
+
+```bash
+python3 lpknife.py runkey --pages 69 --texts kjv_genesis --modes sub,add,beaufort --skip none,f --baseline 0 --near-miss-top 20 --near-miss-nulls 4096 --seed 3301 --out /tmp/rk69
+```
+
+* `--near-miss-top N` prints and saves the top N near-miss decrypts per page and text, ranked by quadgram (default 20). `0` keeps every flagged decrypt. Counts are always complete.
+* `--near-miss-nulls N` scores N decrypts of shuffled ciphertext of the same page against the same texts, modes and skips (default 4096, seed `--seed`, default 3301). `0` skips the null sample.
+* Counts are split by hint: `poly` is the polyalphabetic hint; `other` is transposition, substitution or unknown.
+* The table reports, for each page/text pair and each mode/skip variant: outputs, readable decrypts (quad ≥ −6.20), near-miss counts, null sample size, null hits, expected count = null_rate × outputs, the decision expected count, ratio = observed / expected, Poisson upper-tail p-value, and the Bonferroni-adjusted p-value.
+* Bonferroni uses the number of page/text pairs in that run. Alpha is 0.05. A pair is labelled `above chance` only when observed exceeds expected and the adjusted p-value is below 0.05. Otherwise it is labelled `consistent with chance`. If the null sample saw 0 hits, the point expected count is 0 and the significance decision uses a 95% upper bound on the null rate (`expected_decision`); the null sample size is printed so a small sample is obvious. A rare flag rate can produce 0 hits in a modest null sample.
+* `--out DIR` writes `near_miss_report.json`, `near_miss_report.tsv` and `near_misses.jsonl` with every count and the kept decrypts in full.
+
+Chance figures are information only. Raw decrypts stay in the report. The reusable counters and expectation rows live in `lpk.nearmiss_stats` for the generic `--sweep` command, stack ranking and unknown-key search. Generic `--sweep` now also splits its near-miss count into polyalphabetic and other; a per-page null rate for `--sweep` is not wired yet (TODO). Stack and search still flag kept results and can call the same helpers.
 
 `--continue-key` joins the selected pages in order and lets the keystream continue instead of restarting on each page. Separators stay on their pages. A skip rune still does not consume a key symbol after the join. `run --continue-key` does the same for keyed chain steps. `stack --continue-key` continues each loop key across the join.
 

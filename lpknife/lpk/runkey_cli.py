@@ -7,6 +7,7 @@ import sys
 import time
 
 from . import data
+from .nearmiss_stats import format_report, json_ready, tsv_rows
 from .runkey import parse_modes, parse_skips, sweep_pages
 from .runkey_lib import describe_library, list_texts, load_key
 
@@ -37,9 +38,13 @@ def add_runkey_parser(sub):
                    help='shuffled-key trials of equal length (0 = no baseline). Default 20')
     p.add_argument('--seed', type=int, default=3301)
     p.add_argument('--top', type=int, default=3, help='full decrypts printed per text and page')
+    p.add_argument('--near-miss-top', type=int, default=20, dest='near_miss_top',
+                   help='near-miss decrypts printed/saved per page and text (default 20; 0 = all)')
+    p.add_argument('--near-miss-nulls', type=int, default=4096, dest='near_miss_nulls',
+                   help='null decrypts per page for the chance rate (default 4096; 0 = skip nulls)')
     p.add_argument('--workers', type=int, default=1, help='1-4 page/text workers')
     p.add_argument('--list', action='store_true', dest='list_texts', help='list library texts and exit')
-    p.add_argument('--out', help='write results.jsonl, scores.jsonl and summary.txt under this folder')
+    p.add_argument('--out', help='write results.jsonl, scores.jsonl, summary.txt, near_miss_report.json and near_miss_report.tsv under this folder')
     p.add_argument('--rank', choices=('z', 'percentile', 'quad', 'none'), default='z')
     return p
 
@@ -111,7 +116,8 @@ def handle_runkey(a):
     print(
         f"running-key sweep  pages={a.pages}  texts={texts}  modes={','.join(modes)}  "
         f"skip={a.skip}  stride={a.stride}  baseline={a.baseline}  seed={a.seed}  "
-        f"continue_key={continue_key}"
+        f"continue_key={continue_key}  near_miss_top={getattr(a, 'near_miss_top', 20)}  "
+        f"near_miss_nulls={getattr(a, 'near_miss_nulls', 4096)}"
     )
     print('Raw outputs below are complete. Chance baselines are information only; nothing is dropped.')
     print('Library:')
@@ -123,10 +129,13 @@ def handle_runkey(a):
         except Exception as e:
             print(f'  {tid}: {e}')
 
+    near_miss_top = int(getattr(a, 'near_miss_top', 20))
+    near_miss_nulls = int(getattr(a, 'near_miss_nulls', 4096))
     result = sweep_pages(
         units, texts=texts, modes=modes, skips=skips, stride=a.stride,
         baseline=a.baseline, seed=a.seed, continue_key=continue_key,
         max_offsets=a.max_offsets, top=a.top, workers=getattr(a, 'workers', 1),
+        near_miss_top=near_miss_top, near_miss_nulls=near_miss_nulls,
     )
     print(
         f"sweep outputs={result['outputs']}  seconds={result['seconds']:.3f}  "
@@ -134,6 +143,7 @@ def handle_runkey(a):
     )
 
     records = []
+    near_miss_records = []
     ranking = []
     for page in result['pages']:
         u = page['unit']
@@ -168,6 +178,28 @@ def handle_runkey(a):
                     z=tr['z'], percentile=tr['percentile'],
                     page_slices=rec.get('page_slices'),
                 ))
+            scan = tr.get('near_miss_scan') or {}
+            hits = scan.get('hits') or []
+            print(
+                f"   near-miss scan: outputs={scan.get('n', 0)}  readable={scan.get('readable', 0)}  "
+                f"near_miss={scan.get('near_miss', 0)}  poly={scan.get('polyalphabetic', 0)}  "
+                f"other={scan.get('other', 0)}  kept={scan.get('hits_kept', 0)}  "
+                f"top={near_miss_top if near_miss_top else 'all'}"
+            )
+            if hits:
+                print('   near-miss decrypts (full text; ranked by quadgram; counts above are complete):')
+                for rec in hits:
+                    rec = dict(rec, text_id=tr['text_id'])
+                    _print_full(rec, prefix='   ')
+                    print()
+                    near_miss_records.append(dict(
+                        page=u['label'], pages=u['pages'], text_id=tr['text_id'],
+                        mode=rec['mode'], skip=rec['skip'], offset=rec['offset'],
+                        quad=rec['quad'], ioc=rec['ioc'], text_out=rec.get('text'),
+                        indices=rec.get('plain'), near_miss=True,
+                        near_miss_info=rec.get('near_miss_info'),
+                        hint_kind=rec.get('hint_kind'),
+                    ))
             ranking.append((u['label'], tr['text_id'], tr))
 
     if a.rank != 'none' and ranking:
@@ -199,6 +231,44 @@ def handle_runkey(a):
             else:
                 print('Nothing beat the shuffled-key baseline mean (no z > 0). Top raw outputs are above in full.')
 
+    rows = result.get('near_miss_rows') or []
+    n_tests = int(result.get('near_miss_n_tests') or 1)
+    print()
+    print(format_report(
+        rows, n_tests=n_tests, seed=a.seed,
+        null_n=near_miss_nulls if near_miss_nulls else 0,
+    ))
+    print('Per-page null seed = (--seed + 1000003 * first page number) mod 2^32.')
+    totals = result.get('near_miss_totals') or {}
+    print(
+        f"Near-miss totals: outputs={totals.get('n', 0)}  readable={totals.get('readable', 0)}  "
+        f"near_miss={totals.get('near_miss', 0)}  poly={totals.get('polyalphabetic', 0)}  "
+        f"other={totals.get('other', 0)}"
+    )
+    print('Machine-readable counts (TSV):')
+    print(tsv_rows(rows), end='')
+
+    report = dict(
+        seed=a.seed,
+        near_miss_top=near_miss_top,
+        near_miss_nulls=near_miss_nulls,
+        n_tests=n_tests,
+        totals=totals,
+        rows=rows,
+        near_misses=near_miss_records,
+        pages=[
+            dict(page=p['unit']['label'],
+                 null=p.get('near_miss_null'),
+                 texts=[dict(text_id=tr['text_id'],
+                             scan={k: (tr.get('near_miss_scan') or {}).get(k)
+                                   for k in ('n', 'readable', 'near_miss', 'polyalphabetic',
+                                             'other', 'hits_kept', 'top', 'variants')},
+                             expectation=tr.get('near_miss_expectation'))
+                        for tr in p['texts']])
+            for p in result['pages']
+        ],
+    )
+
     if a.out:
         os.makedirs(a.out, exist_ok=True)
         path = os.path.join(a.out, 'results.jsonl')
@@ -209,18 +279,38 @@ def handle_runkey(a):
         with open(scores_path, 'w', encoding='utf-8') as f:
             for page in result['pages']:
                 for tr in page['texts']:
-                    f.write(json.dumps(dict(
+                    scan = tr.get('near_miss_scan') or {}
+                    f.write(json.dumps(json_ready(dict(
                         page=page['unit']['label'], text_id=tr['text_id'], n=tr['n'],
                         best_quad=None if not tr['best'] else tr['best'].get('quad'),
                         z=tr['z'], percentile=tr['percentile'],
                         baseline_stats=tr['baseline_stats'],
-                    ), ensure_ascii=False) + '\n')
+                        near_miss=scan.get('near_miss'),
+                        polyalphabetic=scan.get('polyalphabetic'),
+                        other=scan.get('other'),
+                        readable=scan.get('readable'),
+                        near_miss_expectation=tr.get('near_miss_expectation'),
+                    )), ensure_ascii=False) + '\n')
+        nm_path = os.path.join(a.out, 'near_misses.jsonl')
+        with open(nm_path, 'w', encoding='utf-8') as f:
+            for rec in near_miss_records:
+                f.write(json.dumps(json_ready(rec), ensure_ascii=False) + '\n')
+        with open(os.path.join(a.out, 'near_miss_report.json'), 'w', encoding='utf-8') as f:
+            json.dump(json_ready(report), f, ensure_ascii=False, indent=2)
+            f.write('\n')
+        with open(os.path.join(a.out, 'near_miss_report.tsv'), 'w', encoding='utf-8') as f:
+            f.write(tsv_rows(rows))
         summary = os.path.join(a.out, 'summary.txt')
         with open(summary, 'w', encoding='utf-8') as f:
             f.write(f'runkey {time.strftime("%Y-%m-%d %H:%M:%S")}\n')
             f.write(f"outputs={result['outputs']} per_second={result['per_second']:.1f}\n")
             f.write(f'{len(records)} top decrypts written to results.jsonl\n')
-        print(f'\n{len(records)} top decrypts. Folder: {a.out}')
+            f.write(f'{len(near_miss_records)} near-miss decrypts written to near_misses.jsonl\n')
+            f.write(format_report(rows, n_tests=n_tests, seed=a.seed,
+                                  null_n=near_miss_nulls if near_miss_nulls else 0))
+            f.write('\n')
+        print(f'\n{len(records)} top decrypts. {len(near_miss_records)} near-miss decrypts. Folder: {a.out}')
     else:
         print(f'\n{len(records)} top decrypts printed in full.')
+        print(f'{len(near_miss_records)} near-miss decrypts printed in full.')
     return 0
