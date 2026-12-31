@@ -284,6 +284,33 @@ Chance baselines are information only. Nothing is dropped.
 python3 stack_synth_test.py    # must end with: SYNTHETIC PASS
 ```
 
+## Cipher-model fit tests
+
+Rule a cipher hypothesis in or out without knowing the key, by comparing statistics. The real ciphertext is fingerprinted (IoC ×29, doublet rate, difference rates, periodic IoC for periods 1–30, Kasiski repeat spacings, unigram flatness, word lengths). Each model then encrypts English, transliterated to Gematria Primus, at the same length and page structure, many times with a seed. The report gives, per statistic, the real page's percentile and z-score in that model's distribution, a combined fit score, and flags when a model cannot reproduce a key feature such as the doublet rate. Scores and flags are information only; every model and every number is kept.
+
+Solved Liber Primus plaintext is used only as calibration / test English, not as a scan. Page sweeps go through the solved-page guard: masters 1–15, 72 and 73 stay excluded unless `--include-solved` is passed.
+
+```bash
+python3 lpknife.py modelfit --pages unsolved --samples 80 --seed 3301
+python3 lpknife.py modelfit --pages 37 --fingerprint-only
+python3 lpknife.py modelfit --pages unsolved --models otp,vigenere_p1,stack --samples 40 --seed 3301
+python3 lpknife.py modelfit --pages 37 --step atbash --samples 40
+python3 modelfit_synth_test.py    # must end with: SYNTHETIC PASS
+```
+
+Python API (from `lpknife/`):
+
+```python
+from lpk.fingerprint import fingerprint
+from lpk.modelfit import run_modelfit
+from lpk.models import register_model, english_corpus
+
+fp = fingerprint(runes, seps=seps, page=37)
+report = run_modelfit(pages='unsolved', samples=80, seed=3301)
+```
+
+`--plaintext solved|words|both` chooses the English source (`solved` = decrypted solved-page plaintext; `words` = `data/american-english` transliterated with `key_to_indices`). `--step` adds a chain model that applies those LPKnife steps to the plaintext as the encipher. `--per-page` fits every selected page as well as the pooled corpus. `--out DIR` writes `modelfit.json` and `modelfit.txt`.
+
 ## Adding your own step
 
 Drop a .py file in plugins/ (see plugins/example_plugin.py):
