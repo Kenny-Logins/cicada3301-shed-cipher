@@ -28,9 +28,9 @@ if str(LPK_ROOT) not in sys.path:
 
 from lpk import data as lpk_data
 from lpk import engine as lpk_engine
-from lpk.core import STEPS, Stream, compile_steps, combos, execute, load_all
-from lpk.score import METRICS, score, views, sep_str
-from lpk.tried import CALIBRATION, VERDICTS, TriedLog, canonical_recipe, recipe_hash, recipe_to_cli
+from lpk.core import STEPS, compile_steps, combos, load_all
+from lpk.score import METRICS, sep_str
+from lpk.tried import CALIBRATION, VERDICTS, TriedLog, recipe_hash, recipe_to_cli
 
 from overlay_export import plan_overlay_export
 
@@ -517,20 +517,10 @@ def _run_chain(payload):
     custom_items = payload.get('input_items') or None
     custom_text = None
     if custom_items:
-        if not isinstance(custom_items, list):
-            raise ValueError('input_items must be a list of {page, n}')
-        src_pages = sorted({int(it['page']) for it in custom_items})
-        kept_pages, excluded = lpk_data.filter_solved(src_pages, include_solved)
-        if excluded:
-            print(lpk_data.solved_notice(excluded), file=sys.stderr, flush=True)
-        kept_items = [it for it in custom_items if int(it['page']) in kept_pages]
+        units, excluded, custom_text = lpk_engine.units_from_selection(custom_items, include_solved)
         # A hand-picked selection is not a page recipe: never match or write tried-log entries for it.
         skip_tried = False
         log_tried = False
-        if kept_items:
-            custom_text = _selection_text(kept_items)
-            vals, seps, _, _ = lpk_data.parse_runes(custom_text)
-            units.append({'pages': kept_pages, 'label': 'selection', 'vals': vals, 'seps': seps, 'custom': True})
     else:
         _, excluded = lpk_engine.select_groups(pages_spec, concat, include_solved)
         units = lpk_engine.units(dict(pages=pages_spec, concat=concat, runes=runes_slice, lines=lines_slice,
@@ -559,67 +549,67 @@ def _run_chain(payload):
     dead = tlog.dead_hashes() if skip_tried else set()
 
     results = []
-    skipped_hashes = []
-    errors = {}
     tried_batch = []
+    scored = lpk_engine.execute_and_score(
+        units, [dict(name='ui', steps=step_specs)],
+        min_word=min_word, letters=letters_spec,
+        skip_hashes=dead if skip_tried else None,
+        recipe_kw=dict(runes=runes_slice, lines=lines_slice, section=section_slice,
+                       letters=letters_spec, concat=concat or ('+' in pages_spec)),
+        traces=True,
+    )
+    errors = scored['errors']
+    skipped_hashes = scored['skipped_hashes']
 
-    for u in units:
-        start = Stream('num', u['vals'], mod=29, seps=u['seps'], tag='rune', page=(u['pages'][0] if u['pages'] else None))
-        for steps_used, out_stream in execute(comp, start, errors):
-            crec = canonical_recipe(
-                u['pages'], steps_used,
-                runes=runes_slice, lines=lines_slice, section=section_slice,
-                letters=letters_spec, concat=concat or ('+' in pages_spec),
-            )
-            h = recipe_hash(crec)
-            if skip_tried and h in dead:
-                skipped_hashes.append(h)
-                continue
-            sc = score(out_stream, min_word, letters_spec)
-            tok_info = _stream_tokens(out_stream)
-            rec_item = {
-                'hash': h,
-                'pages': u['pages'],
-                'unit': u['label'],
-                'steps': steps_used,
-                'recipe': crec,
-                'cli_cmd': ('# custom rune selection (Workbench Rune Select); input: ' + custom_text) if custom_text else (
-                    recipe_to_cli(crec) + (' --include-solved' if any(n in lpk_data.SOLVED for n in u['pages']) else '')),
-                'kind': out_stream.kind,
-                'mod': out_stream.mod,
-                'tag': out_stream.tag,
-                'scores': {
-                    'quad': sc['quad'],
-                    'qstrict': sc['qstrict'],
-                    'words': sc['words'],
-                    'cribs': sc['cribs'],
-                    'printable': sc['printable'],
-                    'ioc': sc['ioc'],
-                    'entropy': sc['entropy'],
-                    'low_entropy': sc['low_entropy'],
-                    'magic': sc['magic'],
-                    'length': sc['length'],
-                    'letters': sc['letters'],
-                    'near_miss': bool(sc.get('near_miss')),
-                },
+    for row in scored['rows']:
+        sc = row['scores']
+        out_stream = row['stream']
+        crec = row['recipe']
+        h = row['hash']
+        tok_info = _stream_tokens(out_stream)
+        rec_item = {
+            'hash': h,
+            'pages': row['pages'],
+            'unit': row['unit'],
+            'steps': row['steps'],
+            'recipe': crec,
+            'cli_cmd': ('# custom rune selection (Workbench Rune Select); input: ' + custom_text) if custom_text else (
+                recipe_to_cli(crec) + (' --include-solved' if any(n in lpk_data.SOLVED for n in row['pages']) else '')),
+            'kind': out_stream.kind,
+            'mod': out_stream.mod,
+            'tag': out_stream.tag,
+            'scores': {
+                'quad': sc['quad'],
+                'qstrict': sc['qstrict'],
+                'words': sc['words'],
+                'cribs': sc['cribs'],
+                'printable': sc['printable'],
+                'ioc': sc['ioc'],
+                'entropy': sc['entropy'],
+                'low_entropy': sc['low_entropy'],
+                'magic': sc['magic'],
+                'length': sc['length'],
+                'letters': sc['letters'],
                 'near_miss': bool(sc.get('near_miss')),
-                'near_miss_info': sc.get('near_miss_info') or {},
-                'word_list': sc['word_list'],
-                'crib_list': sc['crib_list'],
-                'magic_list': sc['magic_list'],
-                'text': sc['text'],
-                'hex': sc['hex'],
-                'tokens': tok_info['tokens'] if tok_info else None,
-                'gp_sum': tok_info['gp_sum'] if tok_info else None,
-            }
-            results.append(rec_item)
-            if log_tried and len(tried_batch) <= 500:
-                tried_batch.append({
-                    'recipe': crec,
-                    'scores': sc,
-                    'plaintext': sc['text'],
-                    'metric': rank,
-                })
+            },
+            'near_miss': bool(sc.get('near_miss')),
+            'near_miss_info': sc.get('near_miss_info') or {},
+            'word_list': sc['word_list'],
+            'crib_list': sc['crib_list'],
+            'magic_list': sc['magic_list'],
+            'text': sc['text'],
+            'hex': sc['hex'],
+            'tokens': tok_info['tokens'] if tok_info else None,
+            'gp_sum': tok_info['gp_sum'] if tok_info else None,
+        }
+        results.append(rec_item)
+        if log_tried and len(tried_batch) <= 500:
+            tried_batch.append({
+                'recipe': crec,
+                'scores': sc,
+                'plaintext': sc['text'],
+                'metric': rank,
+            })
 
     results.sort(
         key=lambda r: float('-inf') if r['scores'].get(rank) is None else float(r['scores'][rank]),
@@ -659,34 +649,8 @@ def _run_chain(payload):
             r['runs'] = 1
             r['notes'] = ''
 
-    # Step-by-step live trace for single-combo, single-unit runs
-    step_trace = None
-    if len(units) == 1 and n_combos == 1 and len(results) == 1:
-        u = units[0]
-        cur = Stream('num', u['vals'], mod=29, seps=u['seps'], tag='rune', page=(u['pages'][0] if u['pages'] else None))
-        step_trace = [{
-            'index': 0,
-            'step': f"Page {u['label']} (input runes)",
-            'kind': cur.kind,
-            'length': len(cur.data),
-            'text': views(cur)[0],
-        }]
-        for idx, (sd, grid) in enumerate(comp, 1):
-            params = {k: v[0] for k, v in grid.items()}
-            try:
-                nxt = sd.fn(cur, **params)
-                cur = (nxt[0][1] if nxt else cur) if sd.fan else nxt
-                step_trace.append({
-                    'index': idx,
-                    'step': sd.name,
-                    'params': params,
-                    'kind': cur.kind,
-                    'length': len(cur.data),
-                    'text': views(cur)[0],
-                })
-            except Exception as exc:
-                step_trace.append({'index': idx, 'step': sd.name, 'error': str(exc)})
-                break
+    # Step-by-step live trace for single-combo, single-unit runs (from the shared core).
+    step_trace = scored.get('traces') if (len(units) == 1 and n_combos == 1 and len(results) == 1) else None
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
     top_results = results[:top_n]
@@ -875,30 +839,7 @@ def _selection_text(items):
     """items: [{'page': p, 'n': n}] in selection order -> rune text with original separators
     kept between runes that are adjacent in reading order on the same page; '-' between
     non-adjacent runes of one page; '&' at a page change."""
-    raw_pages = lpk_data.pages()
-    cache = {}
-    out = []
-    prev = None
-    for it in items:
-        p = int(it['page']); n = int(it['n'])
-        if p not in raw_pages:
-            raise ValueError(f'page {p} has no transcription')
-        if p not in cache:
-            cache[p] = lpk_data.parse_runes(raw_pages[p])
-        vals, seps = cache[p][0], cache[p][1]
-        if not 1 <= n <= len(vals):
-            raise ValueError(f'page {p} has no rune #{n}')
-        if prev is not None:
-            pp, pn = prev
-            if pp != p:
-                out.append('&')
-            elif n == pn + 1:
-                out.append(seps[pn - 1] if pn - 1 < len(seps) else '')
-            else:
-                out.append('-')
-        out.append(lpk_data.RUNES[vals[n - 1]])
-        prev = (p, n)
-    return ''.join(out)
+    return lpk_engine.selection_text(items)
 
 
 

@@ -11,6 +11,7 @@ That is not a scan of solved pages: the solved-page guard on runs is unchanged.
 import collections
 import functools
 import math
+import random
 
 import numpy as np
 
@@ -156,6 +157,21 @@ def _random_seq(n, mod, seed=3301):
     return out
 
 
+def _random_bytes(n, seed=3303):
+    # The LCG above has a short period in the low 8 bits, so byte calibration
+    # uses a seeded Random instead. Existing 26/29-symbol calibration is unchanged.
+    rng = random.Random(seed)
+    return [rng.randrange(256) for _ in range(n)]
+
+
+def _entropy(seq):
+    n = len(seq)
+    if n < 2:
+        return 0.0
+    counts = collections.Counter(int(v) & 0xFF for v in seq)
+    return -sum(c / n * math.log2(c / n) for c in counts.values())
+
+
 def _band_from_windows(seq, mod, n_ref=80):
     wins = _windows(seq, n_ref)
     iocs = [ioc_of(w, mod) for w in wins]
@@ -188,6 +204,21 @@ def calibration():
     rnd29_band = _band_from_windows(rnd29, 29)
     rnd26_band = _band_from_windows(rnd26, 26)
 
+    # English ASCII: solved-page Latin letters as bytes, plus Gutenberg letters mapped onto A-Z.
+    ascii_bytes = [ord('A') + v for v in gp_latin]
+    ascii_band = _band_from_windows(ascii_bytes, 256)
+    ascii_ent_wins = [_entropy(w) for w in _windows(ascii_bytes, 80)]
+    ascii_ent_mu, ascii_ent_sd = _mean_sd(ascii_ent_wins)
+    gutenberg_bytes = [0.0] * 256
+    for i, p in enumerate(latin):
+        gutenberg_bytes[65 + i] = p
+    gutenberg_ascii_mean = sum(p * p for p in gutenberg_bytes) * 256
+    rnd256 = _random_bytes(max(len(ascii_bytes), 4000))
+    rnd256_band = _band_from_windows(rnd256, 256)
+    rnd256_ent_wins = [_entropy(w) for w in _windows(rnd256, 80)]
+    rnd256_ent_mu, rnd256_ent_sd = _mean_sd(rnd256_ent_wins)
+    ascii_freqs = _freqs(ascii_bytes, 256)
+
     def chi_table(seq, freqs, mod, n=80):
         wins = _windows(seq, n)
         labeled = [_chi2(w, freqs, mod) for w in wins]
@@ -216,6 +247,16 @@ def calibration():
             chi=chi_table(gp_latin, latin, 26),
             chi_gp=chi_table(gp_latin, gp_latin_freqs, 26),
         ),
+        bytes256=dict(
+            alphabet='bytes256', mod=256, n=len(ascii_bytes),
+            mean=ioc_of(ascii_bytes, 256), gutenberg_mean=gutenberg_ascii_mean,
+            freqs=ascii_freqs,
+            window=ascii_band, random_window=rnd256_band,
+            entropy=dict(n_ref=80, mean=ascii_ent_mu, sd=ascii_ent_sd,
+                         random_mean=rnd256_ent_mu, random_sd=rnd256_ent_sd,
+                         n_windows=len(ascii_ent_wins)),
+            chi=chi_table(ascii_bytes, ascii_freqs, 256),
+        ),
         min_len=MIN_LEN, min_col_len=MIN_COL_LEN,
         z_random_min=Z_RANDOM_MIN, z_english_max=Z_ENGLISH_MAX,
         garbled_quad=GARBLED_QUAD,
@@ -234,6 +275,11 @@ def _model_for(alphabet):
         return dict(alphabet='latin26', mod=26, mean=m['mean'], freqs=m['freqs'],
                     alt_freqs=m['gp_latin_freqs'], window=m['window'],
                     random_window=m['random_window'], chi=m['chi'], chi_alt=m['chi_gp'])
+    if alphabet == 'bytes256':
+        m = cal['bytes256']
+        return dict(alphabet='bytes256', mod=256, mean=m['mean'], freqs=m['freqs'],
+                    alt_freqs=None, window=m['window'], random_window=m['random_window'],
+                    chi=m['chi'], chi_alt=None, entropy=m['entropy'])
     return None
 
 
@@ -259,6 +305,106 @@ def extract_symbols(stream):
     if len(letters) >= 2 and len(set(letters)) >= 12:
         return 'latin26', letters, 26
     return None
+
+
+_HEX = set('0123456789abcdefABCDEF')
+
+
+def _pack_bits(bits):
+    d = list(bits)
+    return bytes(int(''.join(map(str, d[i:i + 8])), 2) for i in range(0, len(d) - 7, 8))
+
+
+def _hex_payload(stream):
+    """Decode hex text or hex-as-bytes, else None."""
+    raw = None
+    if stream.kind == 'text':
+        t = ''.join(ch for ch in str(stream.data) if ch not in ' \n\r\t')
+        if len(t) >= 4 and len(t) % 2 == 0 and all(c in _HEX for c in t):
+            raw = t
+    elif stream.kind == 'bytes':
+        b = bytes(stream.data)
+        try:
+            t = b.decode('ascii')
+        except UnicodeDecodeError:
+            t = ''
+        t = ''.join(ch for ch in t if ch not in ' \n\r\t')
+        if len(t) >= 4 and len(t) % 2 == 0 and all(c in _HEX for c in t):
+            raw = t
+    if raw is None and getattr(stream, 'tag', None) == 'hex' and stream.kind == 'text':
+        t = ''.join(ch for ch in str(stream.data) if ch in _HEX)
+        if len(t) >= 4 and len(t) % 2 == 0:
+            raw = t
+    if not raw:
+        return None
+    try:
+        return bytes.fromhex(raw)
+    except ValueError:
+        return None
+
+
+def _letters_from_bytes(bs):
+    letters = []
+    for c in bs:
+        if 65 <= c <= 90:
+            letters.append(c - 65)
+        elif 97 <= c <= 122:
+            letters.append(c - 97)
+    if len(letters) >= 2 and len(set(letters)) >= 12:
+        return letters
+    return None
+
+
+def extract_view(stream):
+    """Language view of a stream, including packed bits, decoded hex and raw bytes.
+
+    Existing gp29 / latin26 extraction is tried first so those paths stay unchanged.
+    Returns (alphabet, symbols, mod, view) where view names the decoding used.
+    """
+    extracted = extract_symbols(stream)
+    if extracted:
+        alphabet, seq, mod = extracted
+        return alphabet, seq, mod, 'direct'
+    payload = None
+    view = None
+    if stream.kind == 'bits' and stream.data:
+        payload = _pack_bits(stream.data)
+        view = 'bits'
+    else:
+        payload = _hex_payload(stream)
+        if payload is not None:
+            view = 'hex'
+        elif stream.kind == 'bytes' and stream.data:
+            payload = bytes(stream.data)
+            view = 'bytes'
+    if not payload:
+        return None
+    letters = _letters_from_bytes(payload)
+    if letters:
+        return 'latin26', letters, 26, view
+    if all(b < 29 for b in payload) and len(set(payload)) >= 8:
+        return 'gp29', list(payload), 29, view
+    return 'bytes256', list(payload), 256, view
+
+
+def _quad_of_letters(letters):
+    from .score import scorer
+    import numpy as np
+    if len(letters) < 8:
+        return None
+    return scorer().quadgram(np.asarray(letters, dtype=np.int64))
+
+
+def _entropy_like(ent, n, model):
+    band = model.get('entropy')
+    if not band:
+        return True, None, None
+    sd_e = _sd_at(n, band['n_ref'], band['sd'])
+    sd_r = _sd_at(n, band['n_ref'], band['random_sd'])
+    z_eng = (ent - band['mean']) / sd_e if sd_e else 0.0
+    z_rnd = (band['random_mean'] - ent) / sd_r if sd_r else 0.0
+    like = n >= MIN_LEN and z_rnd >= Z_RANDOM_MIN and abs(z_eng) <= Z_ENGLISH_MAX
+    return like, z_eng, z_rnd
 
 
 def _periodic(seq, mod, max_period=MAX_PERIOD):
@@ -326,7 +472,7 @@ def _hint(seq, model, periodic_hit):
 
 def detect(stream, sc=None):
     """Inspect one scored stream. Always returns a dict; near_miss is True or False."""
-    extracted = extract_symbols(stream)
+    extracted = extract_view(stream)
     quad = None if not sc else sc.get('quad')
     words = None if not sc else sc.get('words')
     info = dict(
@@ -334,33 +480,61 @@ def detect(stream, sc=None):
         z_english=None, z_random=None, english_like=False, garbled=False,
         too_short=False, hint=None, hint_kind=None, periodic=None,
         quad=quad, words=words, note='hint only; every output is still kept',
+        view=None, entropy=None,
     )
     if not extracted:
         info['reason'] = 'output is not in a language alphabet this detector calibrates'
         return info
-    alphabet, seq, mod = extracted
+    alphabet, seq, mod, view = extracted
     model = _model_for(alphabet)
     n = len(seq)
     ioc = ioc_of(seq, mod)
     like, z_eng, z_rnd, sd_e, sd_r = _english_like(ioc, n, model)
+    ent = _entropy(seq) if alphabet == 'bytes256' else None
+    if alphabet == 'bytes256':
+        ent_like, _, _ = _entropy_like(ent, n, model)
+        like = bool(like and ent_like)
+    # Hex / packed bits: judge readability on the decoded payload, not the encoding alphabet.
+    if view != 'direct':
+        if alphabet == 'latin26':
+            decoded_quad = _quad_of_letters(seq)
+            if decoded_quad is not None:
+                quad = decoded_quad
+        elif alphabet == 'bytes256':
+            letters = _letters_from_bytes(seq)
+            if letters:
+                decoded_quad = _quad_of_letters(letters)
+                if decoded_quad is not None:
+                    quad = decoded_quad
+        elif alphabet == 'gp29':
+            from .data import LAT
+            letters = [ord(LAT[v][0]) - 65 for v in seq]
+            decoded_quad = _quad_of_letters(letters)
+            if decoded_quad is not None:
+                quad = decoded_quad
     garbled = quad is not None and quad < GARBLED_QUAD
+    if alphabet == 'bytes256' and quad is None:
+        # Binary-looking payloads cannot be readable English; IoC/entropy decide the flag.
+        garbled = True
     periodic_rows = _periodic(seq, mod)
     periodic_hit = None
+    bump = 0.15 if alphabet != 'bytes256' else 1.5
     for row in periodic_rows:
         col_like, _, _, _, _ = _english_like(row['ioc'], row['col_len'], model)
-        if col_like and (not like or row['ioc'] > ioc + 0.15):
+        if col_like and (not like or row['ioc'] > ioc + bump):
             if periodic_hit is None or row['ioc'] > periodic_hit['ioc']:
                 periodic_hit = row
     info.update(
         alphabet=alphabet, n=n, ioc=ioc, mean_english=model['mean'],
         z_english=z_eng, z_random=z_rnd, english_like=like, garbled=garbled,
         too_short=n < MIN_LEN, sd_english=sd_e, sd_random=sd_r,
-        periodic=periodic_hit, periodic_scan=periodic_rows,
+        periodic=periodic_hit, periodic_scan=periodic_rows, view=view, entropy=ent,
+        quad=quad,
     )
     if n < MIN_LEN:
         info['reason'] = f'length {n} is below the minimum {MIN_LEN} for a near-miss flag'
         return info
-    if quad is None:
+    if quad is None and alphabet != 'bytes256':
         info['reason'] = 'no quadgram score, so the text is not judged garbled'
         return info
     if not garbled:
@@ -391,7 +565,7 @@ def annotate(stream, sc):
     sc['near_miss_info'] = {k: info[k] for k in (
         'alphabet', 'n', 'ioc', 'mean_english', 'z_english', 'z_random',
         'english_like', 'garbled', 'too_short', 'hint', 'hint_kind', 'periodic',
-        'reason', 'note') if k in info}
+        'reason', 'note', 'view', 'entropy') if k in info}
     return sc
 
 
@@ -417,8 +591,12 @@ def format_info(sc):
         parts.append(f"z_english={info['z_english']:.2f}")
     if info.get('alphabet'):
         parts.append(f"alphabet={info['alphabet']}")
+    if info.get('view') and info.get('view') != 'direct':
+        parts.append(f"view={info['view']}")
     if info.get('n'):
         parts.append(f"n={info['n']}")
+    if info.get('entropy') is not None:
+        parts.append(f"entropy={info['entropy']:.2f}")
     line = '  ' + ' '.join(parts) + '  (hint only)'
     if info.get('hint'):
         line += '\n  hint: ' + info['hint']

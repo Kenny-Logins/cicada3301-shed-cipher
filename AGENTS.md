@@ -167,7 +167,7 @@ Output: each run writes a folder under `lpknife/lpk_runs/` (or `--out DIR`) with
 `results.jsonl` (every output when `--log all`), `top.json`, `config.json`; sweeps write `sweep.jsonl`.
 Large runs ask first; `--dry-run` prints the estimate, `--yes` skips the question.
 
-**Near-miss flag.** Every scored output is checked for garbled text (quad below −6.20) whose IoC still looks English. Matching rows are tagged `NEAR-MISS ioc=…` with a hint (`transposition`, `substitution`, or `polyalphabetic`). The English band is calibrated from solved Liber Primus plaintext and Gutenberg letter counts; that calibration is not a scan of solved pages, and the solved-page guard is unchanged. Length below 50 is not flagged. `--near-miss` prints every flagged output in full; the run always prints the count. Nothing is dropped. Workbench results show the same badge and a **Near-misses only** filter.
+**Near-miss flag.** Every scored output is checked for garbled text (quad below −6.20) whose IoC still looks English. Matching rows are tagged `NEAR-MISS ioc=…` with a hint (`transposition`, `substitution`, or `polyalphabetic`). The English band is calibrated from solved Liber Primus plaintext and Gutenberg letter counts; that calibration is not a scan of solved pages, and the solved-page guard is unchanged. Length below 50 is not flagged. Bits are packed, hex is decoded, and non-letter bytes use byte-level IoC/entropy against an English-ASCII calibration. Offset sweeps (`--sweep`) are scored the same way. `--near-miss` prints every flagged output in full; the run always prints the count. Nothing is dropped. Workbench results show the same badge and a **Near-misses only** filter. The CLI and Workbench share `lpk.engine.execute_and_score`.
 
 ## Adding an lpknife step or plugin
 
@@ -197,6 +197,8 @@ All four must pass before any commit that touches code:
 cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py
 ```
 Also run `python3 workbench/test_overlay_export.py` from the repo root.
+
+From the repo root, `python3 run_all_tests.py` runs the selftest plus every `*_synth_test.py` and `test_*.py` it finds (CI uses the same runner).
 
 Also run the Shed extractor on an example and check the round trip if you touched `shed_cipher/`:
 
