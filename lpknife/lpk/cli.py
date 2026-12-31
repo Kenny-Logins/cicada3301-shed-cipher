@@ -186,6 +186,8 @@ def main(argv=None):
     p.add_argument('--include-solved', action='store_true', help='allow replaying a result on already-solved pages')
     from .stack_cli import add_stack_parser
     add_stack_parser(sub)
+    from .search_cli import add_search_parser
+    add_search_parser(sub)
     a = ap.parse_args(argv)
     try:
         if a.cmd == 'list':
@@ -195,6 +197,11 @@ def main(argv=None):
         elif a.cmd == 'stack':
             from .stack_cli import handle_stack
             rc = handle_stack(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'search':
+            from .search_cli import handle_search
+            rc = handle_search(a)
             if rc:
                 sys.exit(rc)
         elif a.cmd == 'ui':

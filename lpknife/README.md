@@ -284,6 +284,41 @@ Chance baselines are information only. Nothing is dropped.
 python3 stack_synth_test.py    # must end with: SYNTHETIC PASS
 ```
 
+## Unknown-key search (hill climbing / simulated annealing)
+
+Today a chain can only try keys from lists. `search` looks for keys LPKnife does not already have. It hill-climbs (random restarts) or anneals a fitness built from the quadgram scorer, with optional crib and word bonuses. Ranking, NEAR-MISS flags and null comparisons are information only; every kept plaintext is printed in full.
+
+Key spaces: `vigenere` (periodic, modes `sub`/`add`/`beaufort`/`all`), `substitution` (monoalphabetic over the 29 runes), `columnar` (key length or range), `sub_trans` (substitution then columnar), `autokey` (unknown primer), `stack` (per-loop skip stack with unknown short keys; `--r all` searches the skip rune).
+
+```bash
+python3 lpknife.py search --pages 16-20 --space vigenere --length 7 --mode sub --restarts 16 --iters 2000 --seed 3301 --nulls 8
+python3 lpknife.py search --pages 16-20 --space substitution --method sa --word-bonus 0.001 --restarts 20 --iters 8000 --seed 3301
+python3 lpknife.py search --pages 16 --space columnar --length 4..8 --restarts 16 --iters 800 --seed 3301
+python3 lpknife.py search --pages 16 --space autokey --length 5 --source cipher --mode sub
+python3 lpknife.py search --pages 16 --space stack --length 3 --loops 1 --policy every --r all
+python3 lpknife.py search --profile --space vigenere --length 7
+python3 lpknife.py search --list-spaces
+```
+
+`--length` may be a range (`4..8`). `--method hc` is hill climbing; `--method sa` is simulated annealing (`--schedule geometric|linear`, `--t0`, `--tmin`, `--alpha`). `--workers` splits independent restarts across processes. `--time` is an optional seconds budget per restart. `--seed` makes a run reproducible. `--nulls N` reruns the same search on N shuffles of the ciphertext and reports z and percentile for the best real fitness. The solved-page guard still applies: masters 1–15, 72 and 73 are excluded unless `--include-solved` is passed.
+
+Each run writes `lpk_runs/search-TIMESTAMP/` (`config.json`, `results.jsonl` with every restart best, `top.json`, `summary.md`) and logs the kept solutions to the tried log.
+
+Python API (from `lpknife/`):
+
+```python
+from lpk.search import search_runes, search_pages, profile_search
+
+result = search_runes(runes, space='vigenere', length=7, mode='sub', method='hc',
+                      restarts=16, iters=2000, seed=3301, top_k=5)
+pages = search_pages(pages='16-20', space='substitution', method='sa', seed=3301, nulls=8)
+print(profile_search('vigenere', length=7)['keys_per_second'])
+```
+
+```bash
+python3 search_synth_test.py    # must end with: SYNTHETIC PASS
+```
+
 ## Adding your own step
 
 Drop a .py file in plugins/ (see plugins/example_plugin.py):
@@ -377,6 +412,7 @@ Values can be swept with commas, as usual:
 * The words score on rune text counts overlapping sub-words. ioc and low_entropy rankings are topped by degenerate outputs such as all F.
 * Shuffled controls do not apply to sweeps (the expected-by-chance column is the comparison there).
 * Runs keep one page's outputs in memory; very large scans are better split by page.
+* Unknown-key search can overfit: a high quadgram score on a short page is not a solve. Compare with the shuffled-ciphertext null. First-letter quadgrams cannot tell N from NG or O from OE; `--word-bonus` helps with that. Rare runes (appearing once or twice) may stay ambiguous.
 
 ## Workbench Web UI
 

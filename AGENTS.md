@@ -51,7 +51,12 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `workbench/` | Local LPKnife Workbench web UI (`server.py`, `static/{index.html,style.css,app.js,logo.png}`) |
 | `lpknife/lpk/` | lpknife library (steps, engine, scoring, near-miss IoC flag, sweeps, wizard, selftest, per-loop skip stack) |
 | `lpknife/lpk/stack.py` | Public API: `per_loop_skip_stack`, `rank_per_loop_skip_stack` |
+| `lpknife/lpk/search.py` | Unknown-key search: hill climbing / simulated annealing, null comparison |
+| `lpknife/lpk/search_spaces.py` | Pluggable key spaces for search |
+| `lpknife/lpk/search_score.py` | Fast quadgram fitness for search |
+| `lpknife/lpk/search_cli.py` | `search` CLI subcommand |
 | `lpknife/stack_synth_test.py` | Tests for the per-loop skip stack |
+| `lpknife/search_synth_test.py` | Tests for unknown-key search |
 | `lpknife/presets/` | JSON presets |
 | `lpknife/plugins/` | Auto-loaded plugins, listed below |
 | `lpknife/plugins/example_plugin.py` | Template plugin (step `mirror_pairs`) |
@@ -137,6 +142,11 @@ python3 lpknife.py run --pages 37 --step "stack:keys=SHEDOUROWN+SHEDOUROWN;modes
 python3 lpknife.py stack --pages 65 --keys SHEDOUROWN+SHEDOUROWN --modes sub+add --offsets 0+3 --policy every --r 0 --baseline 200 --seed 3301
 python3 stack_synth_test.py                 # must end with: SYNTHETIC PASS
 
+# unknown-key search (hill climbing / simulated annealing)
+python3 lpknife.py search --pages 16-20 --space vigenere --length 7 --mode sub --restarts 16 --iters 2000 --seed 3301 --nulls 8
+python3 lpknife.py search --profile --space vigenere --length 7
+python3 search_synth_test.py                # must end with: SYNTHETIC PASS
+
 # unwrap plugin (page 29 atbash, 761 at offset 935953 has a forward segment)
 python3 lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text --step "xor:file=761;offset=935953" --step unwrap_jpeg --log all
 python3 unwrap_synth_test.py                # must end with: SYNTHETIC PASS
@@ -194,7 +204,7 @@ With `fan=True` it returns a list of `(extra_params, Stream)`, one output per it
 All four must pass before any commit that touches code:
 
 ```bash
-cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py
+cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 search_synth_test.py
 ```
 Also run `python3 workbench/test_overlay_export.py` from the repo root.
 
