@@ -150,6 +150,8 @@ def main(argv=None):
     r.add_argument('--dry-run', action='store_true', help='show the size estimate only')
     r.add_argument('--near-miss', action='store_true', dest='near_miss',
                    help='print every near-miss output in full (garbled text with English-like IoC)')
+    r.add_argument('--continue-key', action='store_true', dest='continue_key',
+                   help='continue keyed steps across the selected pages in order instead of restarting each page')
 
     l = sub.add_parser('list', help='list steps | transforms | readings | scorers | presets | pages')
     l.add_argument('what', choices=('steps', 'transforms', 'readings', 'scorers', 'presets', 'pages'))
@@ -192,6 +194,10 @@ def main(argv=None):
     add_modelfit_parser(sub)
     from .search_cli import add_search_parser
     add_search_parser(sub)
+    from .runkey_cli import add_runkey_parser
+    add_runkey_parser(sub)
+    from .cluster_cli import add_cluster_parser
+    add_cluster_parser(sub)
     a = ap.parse_args(argv)
     try:
         if a.cmd == 'list':
@@ -221,6 +227,16 @@ def main(argv=None):
         elif a.cmd == 'search':
             from .search_cli import handle_search
             rc = handle_search(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'runkey':
+            from .runkey_cli import handle_runkey
+            rc = handle_runkey(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'cluster':
+            from .cluster_cli import handle_cluster
+            rc = handle_cluster(a)
             if rc:
                 sys.exit(rc)
         elif a.cmd == 'ui':
@@ -256,6 +272,12 @@ def main(argv=None):
                 sys.exit('give --preset and/or --step (or use: lpknife.py wizard)')
             # The opt-in applies to this invocation only; presets and saved configs cannot enable it.
             cfg['include_solved'] = bool(a.include_solved)
+            if getattr(a, 'continue_key', False):
+                from .continue_cli import handle_continue_run
+                rc = handle_continue_run(cfg, include_solved=bool(a.include_solved))
+                if rc:
+                    sys.exit(rc)
+                return
             res = engine.run(cfg, yes=a.yes, dry=a.dry_run)
             if res and res.get('excluded_solved') and res.get('dir') is None:
                 sys.exit(1)

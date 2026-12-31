@@ -45,7 +45,7 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `shed_cipher/shed_genre.py`, `shed_musical.py`, `shed_song.py` | Genre/vibe arrangements for the embedder |
 | `examples/` | Songs with `yougotitgreatjob` hidden in the notes (MP3, MIDI, score PDF) |
 | `data/` | `master.txt` (Liber Primus rune transcription), word list, `ngrams.npz`, `interconnectedness_notes.csv` (Jon's 942-note transcription) |
-| `lpknife/lpknife.py` | lpknife command line: `run`, `list`, `log`, `ui`, `wizard`, `selftest`, `replay`, `stack`, `crib`, `seqid`, `modelfit`, `search` |
+| `lpknife/lpknife.py` | lpknife command line: `run`, `list`, `log`, `ui`, `wizard`, `selftest`, `replay`, `stack`, `crib`, `seqid`, `modelfit`, `search`, `runkey`, `cluster` |
 | `lpknife/tried_log.json` | Persistent tried-methods log shared by CLI (`--skip-tried`, `log`) and Workbench UI |
 | `lpknife/user_presets.json` | Server-side user-saved chain presets for the Workbench UI (separate from `tried_log.json`) |
 | `workbench/` | Local LPKnife Workbench web UI (`server.py`, `static/{index.html,style.css,app.js,logo.png}`) |
@@ -62,6 +62,9 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `lpknife/lpk/fingerprint.py`, `lpk/models.py`, `lpk/modelfit.py` | Cipher-model fit tests: fingerprints, synthetic cipher models, percentile/z fit |
 | `lpknife/modelfit_synth_test.py` | Tests for cipher-model fit |
 | `lpknife/search_synth_test.py` | Tests for unknown-key search |
+| `lpknife/runkey_texts/` | Public-domain running-key texts; drop a `.txt` to add one |
+| `lpknife/lpk/runkey.py`, `runkey_lib.py`, `continue_key.py`, `cluster.py` | Running-key sweep, library, cross-page continuation, page clustering |
+| `lpknife/runkey_synth_test.py` | Tests for running keys, continuation and clustering |
 | `lpknife/presets/` | JSON presets |
 | `lpknife/plugins/` | Auto-loaded plugins, listed below |
 | `lpknife/plugins/example_plugin.py` | Template plugin (step `mirror_pairs`) |
@@ -164,6 +167,13 @@ python3 lpknife.py search --pages 16-20 --space vigenere --length 7 --mode sub -
 python3 lpknife.py search --profile --space vigenere --length 7
 python3 search_synth_test.py                # must end with: SYNTHETIC PASS
 
+# running-key library, continuation, clustering
+python3 lpknife.py runkey --list
+python3 lpknife.py runkey --pages 37 --texts liber_al --modes sub --skip none --baseline 4 --stride 20
+python3 lpknife.py cluster --pages unsolved
+python3 lpknife.py run --pages 16+17 --continue-key --step "vigenere:key=DIVINITY;op=sub"
+python3 runkey_synth_test.py                # must end with: SYNTHETIC PASS
+
 # unwrap plugin (page 29 atbash, 761 at offset 935953 has a forward segment)
 python3 lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text --step "xor:file=761;offset=935953" --step unwrap_jpeg --log all
 python3 unwrap_synth_test.py                # must end with: SYNTHETIC PASS
@@ -218,10 +228,10 @@ With `fan=True` it returns a list of `(extra_params, Stream)`, one output per it
 
 ## Testing before commit
 
-All four must pass before any commit that touches code:
+All of these must pass before any commit that touches code:
 
 ```bash
-cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 crib_synth_test.py && python3 modelfit_synth_test.py && python3 search_synth_test.py
+cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 crib_synth_test.py && python3 modelfit_synth_test.py && python3 search_synth_test.py && python3 runkey_synth_test.py
 ```
 Also run `python3 workbench/test_overlay_export.py` from the repo root.
 
