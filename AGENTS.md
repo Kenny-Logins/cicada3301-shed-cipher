@@ -45,13 +45,26 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `shed_cipher/shed_genre.py`, `shed_musical.py`, `shed_song.py` | Genre/vibe arrangements for the embedder |
 | `examples/` | Songs with `yougotitgreatjob` hidden in the notes (MP3, MIDI, score PDF) |
 | `data/` | `master.txt` (Liber Primus rune transcription), word list, `ngrams.npz`, `interconnectedness_notes.csv` (Jon's 942-note transcription) |
-| `lpknife/lpknife.py` | lpknife command line: `run`, `list`, `log`, `ui`, `wizard`, `selftest`, `replay`, `stack` |
+| `lpknife/lpknife.py` | lpknife command line: `run`, `list`, `log`, `ui`, `wizard`, `selftest`, `replay`, `stack`, `crib`, `seqid`, `modelfit`, `search`, `runkey`, `cluster` |
 | `lpknife/tried_log.json` | Persistent tried-methods log shared by CLI (`--skip-tried`, `log`) and Workbench UI |
 | `lpknife/user_presets.json` | Server-side user-saved chain presets for the Workbench UI (separate from `tried_log.json`) |
 | `workbench/` | Local LPKnife Workbench web UI (`server.py`, `static/{index.html,style.css,app.js,logo.png}`) |
 | `lpknife/lpk/` | lpknife library (steps, engine, scoring, near-miss IoC flag, sweeps, wizard, selftest, per-loop skip stack) |
 | `lpknife/lpk/stack.py` | Public API: `per_loop_skip_stack`, `rank_per_loop_skip_stack` |
+| `lpknife/lpk/crib.py` | Crib dragging and key forensics (`crib_drag_pages`, `drag_crib`) |
+| `lpknife/lpk/seqid.py` | Sequence identifier (`identify`); OEIS subset in `lpknife/data/` (CC BY-SA 4.0) |
+| `lpknife/lpk/search.py` | Unknown-key search: hill climbing / simulated annealing, null comparison |
+| `lpknife/lpk/search_spaces.py` | Pluggable key spaces for search |
+| `lpknife/lpk/search_score.py` | Fast quadgram fitness for search |
+| `lpknife/lpk/search_cli.py` | `search` CLI subcommand |
 | `lpknife/stack_synth_test.py` | Tests for the per-loop skip stack |
+| `lpknife/crib_synth_test.py` | Tests for crib dragging, key forensics and seqid |
+| `lpknife/lpk/fingerprint.py`, `lpk/models.py`, `lpk/modelfit.py` | Cipher-model fit tests: fingerprints, synthetic cipher models, percentile/z fit |
+| `lpknife/modelfit_synth_test.py` | Tests for cipher-model fit |
+| `lpknife/search_synth_test.py` | Tests for unknown-key search |
+| `lpknife/runkey_texts/` | Public-domain running-key texts; drop a `.txt` to add one |
+| `lpknife/lpk/runkey.py`, `runkey_lib.py`, `continue_key.py`, `cluster.py` | Running-key sweep, library, cross-page continuation, page clustering |
+| `lpknife/runkey_synth_test.py` | Tests for running keys, continuation and clustering |
 | `lpknife/presets/` | JSON presets |
 | `lpknife/plugins/` | Auto-loaded plugins, listed below |
 | `lpknife/plugins/example_plugin.py` | Template plugin (step `mirror_pairs`) |
@@ -137,6 +150,30 @@ python3 lpknife.py run --pages 37 --step "stack:keys=SHEDOUROWN+SHEDOUROWN;modes
 python3 lpknife.py stack --pages 65 --keys SHEDOUROWN+SHEDOUROWN --modes sub+add --offsets 0+3 --policy every --r 0 --baseline 200 --seed 3301
 python3 stack_synth_test.py                 # must end with: SYNTHETIC PASS
 
+# crib dragging, key forensics, sequence identifier
+python3 lpknife.py crib --pages 37 --crib WELCOME --modes sub --baseline 200 --seed 3301
+python3 lpknife.py seqid 2 3 5 7 11 13 17
+python3 lpknife.py crib --pages 4 --crib WISDOM --include-solved
+python3 crib_synth_test.py                  # must end with: SYNTHETIC PASS
+
+# cipher-model fit tests (fingerprint + synthetic models; solved pages stay guarded)
+python3 lpknife.py modelfit --pages unsolved --samples 80 --seed 3301
+python3 lpknife.py modelfit --pages 37 --fingerprint-only
+python3 lpknife.py modelfit --pages unsolved --samples 80 --seed 3301 --leak-samples 24
+python3 modelfit_synth_test.py              # must end with: SYNTHETIC PASS
+
+# unknown-key search (hill climbing / simulated annealing)
+python3 lpknife.py search --pages 16-20 --space vigenere --length 7 --mode sub --restarts 16 --iters 2000 --seed 3301 --nulls 8
+python3 lpknife.py search --profile --space vigenere --length 7
+python3 search_synth_test.py                # must end with: SYNTHETIC PASS
+
+# running-key library, continuation, clustering
+python3 lpknife.py runkey --list
+python3 lpknife.py runkey --pages 37 --texts liber_al --modes sub --skip none --baseline 4 --stride 20
+python3 lpknife.py cluster --pages unsolved
+python3 lpknife.py run --pages 16+17 --continue-key --step "vigenere:key=DIVINITY;op=sub"
+python3 runkey_synth_test.py                # must end with: SYNTHETIC PASS
+
 # unwrap plugin (page 29 atbash, 761 at offset 935953 has a forward segment)
 python3 lpknife.py run --pages 29 --step atbash --step bytes:enc=index_hex_text --step "xor:file=761;offset=935953" --step unwrap_jpeg --log all
 python3 unwrap_synth_test.py                # must end with: SYNTHETIC PASS
@@ -167,7 +204,7 @@ Output: each run writes a folder under `lpknife/lpk_runs/` (or `--out DIR`) with
 `results.jsonl` (every output when `--log all`), `top.json`, `config.json`; sweeps write `sweep.jsonl`.
 Large runs ask first; `--dry-run` prints the estimate, `--yes` skips the question.
 
-**Near-miss flag.** Every scored output is checked for garbled text (quad below −6.20) whose IoC still looks English. Matching rows are tagged `NEAR-MISS ioc=…` with a hint (`transposition`, `substitution`, or `polyalphabetic`). The English band is calibrated from solved Liber Primus plaintext and Gutenberg letter counts; that calibration is not a scan of solved pages, and the solved-page guard is unchanged. Length below 50 is not flagged. `--near-miss` prints every flagged output in full; the run always prints the count. Nothing is dropped. Workbench results show the same badge and a **Near-misses only** filter.
+**Near-miss flag.** Every scored output is checked for garbled text (quad below −6.20) whose IoC still looks English. Matching rows are tagged `NEAR-MISS ioc=…` with a hint (`transposition`, `substitution`, or `polyalphabetic`). The English band is calibrated from solved Liber Primus plaintext and Gutenberg letter counts; that calibration is not a scan of solved pages, and the solved-page guard is unchanged. Length below 50 is not flagged. Bits are packed, hex is decoded, and non-letter bytes use byte-level IoC/entropy against an English-ASCII calibration. Offset sweeps (`--sweep`) are scored the same way. `--near-miss` prints every flagged output in full; the run always prints the count. Nothing is dropped. Workbench results show the same badge and a **Near-misses only** filter. The CLI and Workbench share `lpk.engine.execute_and_score`.
 
 ## Adding an lpknife step or plugin
 
@@ -191,12 +228,14 @@ With `fan=True` it returns a list of `(extra_params, Stream)`, one output per it
 
 ## Testing before commit
 
-All four must pass before any commit that touches code:
+All of these must pass before any commit that touches code:
 
 ```bash
-cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py
+cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 crib_synth_test.py && python3 modelfit_synth_test.py && python3 search_synth_test.py && python3 runkey_synth_test.py
 ```
 Also run `python3 workbench/test_overlay_export.py` from the repo root.
+
+From the repo root, `python3 run_all_tests.py` runs the selftest plus every `*_synth_test.py` and `test_*.py` it finds (CI uses the same runner).
 
 Also run the Shed extractor on an example and check the round trip if you touched `shed_cipher/`:
 

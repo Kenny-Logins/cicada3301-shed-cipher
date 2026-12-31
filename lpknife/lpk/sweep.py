@@ -3,9 +3,11 @@ Magic signatures are searched at every position of every output (not only the st
 import heapq
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view as swv
-from .score import scorer, MAGICS, BYTE_SYM, PRINTABLE, GP_LETTER, show
+from .score import scorer, MAGICS, BYTE_SYM, PRINTABLE, GP_LETTER, show, score
 from .steps_key import load_key_bytes
 from .data import LAT
+from .core import Stream
+from .nearmiss import detect, calibration, MIN_LEN
 
 
 def _range(spec, noff):
@@ -13,6 +15,30 @@ def _range(spec, noff):
         return 0, noff
     a, _, b = str(spec).partition(':')
     return max(0, int(a or 0)), min(noff, int(b) if b else noff)
+
+
+def _row_ioc(row, mod):
+    L = len(row)
+    if L < 2:
+        return 0.0
+    c = np.bincount(np.asarray(row, dtype=np.int64) % mod, minlength=mod)
+    return float((c * (c - 1)).sum() / (L * (L - 1)) * mod)
+
+
+def _ioc_candidate(ioc, n, alphabet):
+    """Cheap prefilter: IoC clearly above the calibrated random band."""
+    if n < MIN_LEN:
+        return False
+    cal = calibration()
+    model = cal[alphabet]
+    sd_r = model['random_window']['sd'] * (model['random_window']['n_ref'] / n) ** 0.5
+    return (ioc - 1.0) >= 3.0 * (sd_r if sd_r else 1e-6)
+
+
+def _near_miss_stream(mod29, data):
+    if mod29:
+        return Stream('num', [int(v) for v in data], mod=29)
+    return Stream('bytes', bytes(data))
 
 
 def sweep_size(stream_len, cfg):
@@ -48,6 +74,8 @@ def sweep(s, cfg):
     counts = {n: 0 for n, m in MAGICS}
     hits = {n: [] for n, m in MAGICS}
     best, runs = [], []
+    near_misses, near_miss_count = [], 0
+    near_cap = max(max_hits, 5000)
     chunk = max(1, 4_000_000 // L)
     for s0 in range(lo, hi, chunk):
         w = W[s0:min(hi, s0 + chunk)]
@@ -94,6 +122,35 @@ def sweep(s, cfg):
                 heapq.heappush(best, item)
             elif item > best[0]:
                 heapq.heapreplace(best, item)
+        alphabet = 'gp29' if mod29 else 'bytes256'
+        mod = 29 if mod29 else 256
+        for i in range(len(out)):
+            row = out[i]
+            ioc = _row_ioc(row, mod)
+            # Letter-like XOR outputs can flag on the latin26 path even when byte IoC is ordinary.
+            if not mod29:
+                letters = [int(c) for c in row if 65 <= int(c) <= 90 or 97 <= int(c) <= 122]
+                letterish = len(letters) >= MIN_LEN and len(set((c - 65) if c <= 90 else (c - 97) for c in letters)) >= 12
+            else:
+                letterish = False
+            if not letterish and not _ioc_candidate(ioc, L if mod29 else L, alphabet):
+                continue
+            payload = row.astype(np.uint8).tobytes() if not mod29 else bytes(int(v) & 0xFF for v in row)
+            stream_i = _near_miss_stream(mod29, payload if not mod29 else [int(v) for v in row])
+            sc = score(stream_i)
+            info = detect(stream_i, sc)
+            if info.get('near_miss'):
+                near_miss_count += 1
+                if len(near_misses) < near_cap:
+                    shown = (dict(text=''.join(LAT[int(v)] for v in row), hex=payload.hex())
+                             if mod29 else dict(text=show(payload), hex=payload.hex()))
+                    rec = dict(offset=int(s0 + i), **shown,
+                               near_miss=True, near_miss_info={k: info[k] for k in (
+                                   'alphabet', 'n', 'ioc', 'mean_english', 'z_english', 'z_random',
+                                   'english_like', 'garbled', 'hint', 'hint_kind', 'periodic',
+                                   'reason', 'view', 'entropy') if k in info},
+                               quad=sc.get('quad'), ioc=sc.get('ioc'), entropy=sc.get('entropy'))
+                    near_misses.append(rec)
 
     def fmt(data):
         if mod29:
@@ -106,6 +163,15 @@ def sweep(s, cfg):
             if len(m) <= L:
                 magic[name] = dict(count=counts[name], expected_by_chance=n_off * (L - len(m) + 1) / 256 ** len(m),
                                    kept=len(hits[name]), hits=hits[name])
+    best_rows = []
+    for sc, o, d in sorted(best, reverse=True):
+        row = dict(score=sc, offset=o, **fmt(d))
+        stream_i = _near_miss_stream(mod29, d if not mod29 else list(d))
+        scored = score(stream_i)
+        row['near_miss'] = bool(scored.get('near_miss'))
+        row['near_miss_info'] = scored.get('near_miss_info') or {}
+        best_rows.append(row)
     return dict(key=cfg['key'], op=op, offsets=[lo, hi], length=L, magic=magic,
-                best_english=[dict(score=sc, offset=o, **fmt(d)) for sc, o, d in sorted(best, reverse=True)],
-                longest_printable=[dict(run=r, offset=o, **fmt(d)) for r, o, d in sorted(runs, reverse=True)])
+                best_english=best_rows,
+                longest_printable=[dict(run=r, offset=o, **fmt(d)) for r, o, d in sorted(runs, reverse=True)],
+                near_miss_count=near_miss_count, near_miss_kept=len(near_misses), near_misses=near_misses)

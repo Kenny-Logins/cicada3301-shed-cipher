@@ -8,6 +8,7 @@ Pick pages, chain steps in the order you want, scan any setting over a list or r
     cd lpknife
     python lpknife.py selftest # solved pages must come out rank 1
     python lpknife.py wizard   # menu driven, saves your choices as a preset
+    python ../run_all_tests.py # selftest plus every *_synth_test.py and test_*.py
 
 The wordlist, quadgram table and master.txt are read from ../data (the repo's data folder), or set LPKNIFE_DATA.
 The MP3 key files are in lpknife/audio/ (761.MP3 and Interconnectedness.mp3; or set LPKNIFE_AUDIO). Their sha256 is checked before use.
@@ -213,12 +214,14 @@ The English IoC band is measured, not guessed:
 
 A flag requires length at least 50, IoC at least 3 random-spreads above 1.0, IoC within 3 English spreads of the calibrated mean, and a poor quadgram score. Readable English is not a near-miss. Each flagged row also reports `z_random` and `z_english`. Hints (labelled as hints): matching unigrams → transposition; English-like IoC with a mismatched labelled profile → substitution or shift; English-like IoC by column at a small period → leftover polyalphabetic layer.
 
+Bits, hex and raw bytes are covered where that is meaningful. Bit streams are packed to bytes and hex is decoded first. If the payload is letter-like, the Latin detector runs on those letters. Otherwise byte-level IoC and entropy are compared with an English-ASCII calibration measured from solved-page Latin (and Gutenberg letter counts mapped onto A–Z bytes). Offset sweeps (`--sweep`) score every candidate offset the same way and report `Near-misses: N`; `--near-miss` prints the stored sweep hits in full.
+
 ```bash
 python3 lpknife.py run --pages 37 --step reverse --near-miss
 python3 lpknife.py log list --near-miss
 ```
 
-Every run prints `Near-misses: N`. `--near-miss` prints every flagged output in full. `results.jsonl`, `summary.md` and `replay` carry the same tag. Near-miss recipes are also written to the tried log with `near_miss: true`, distinct from LEAD/DEAD; the verdict is unchanged. Using solved pages as calibration data does not change the solved-page guard: solved master pages 1–15, 72 and 73 stay excluded from runs unless `--include-solved` is passed.
+Every run prints `Near-misses: N`. `--near-miss` prints every flagged output in full. `results.jsonl`, `sweep.jsonl`, `summary.md` and `replay` carry the same tag. Near-miss recipes are also written to the tried log with `near_miss: true`, distinct from LEAD/DEAD; the verdict is unchanged. Using solved pages as calibration data does not change the solved-page guard: solved master pages 1–15, 72 and 73 stay excluded from runs unless `--include-solved` is passed.
 
 Composer plausibility: a good candidate is a method a composer or puzzle maker could actually use to hide the message, and that
 a solver could reasonably find from clues. A long stack of arbitrary steps that only works with one odd setting is worth less
@@ -283,6 +286,129 @@ Chance baselines are information only. Nothing is dropped.
 ```bash
 python3 stack_synth_test.py    # must end with: SYNTHETIC PASS
 ```
+
+## Crib dragging, key forensics, and sequence identification
+
+Slide a crib across a page (or a set of pages). At each position and mode (`sub` = c−k, `add` = c+k, `beaufort` = k−c, mod 29) LPKnife derives the key segment the crib implies. Word separators can be ignored (`--align any`), used as start positions (`--align word`), or required to match the crib's spaces (`--phrase`). `--fskip all` treats `--skip-rune` (default 0 = F) as a pass-through that does not advance the key.
+
+Default cribs: A WARNING, WELCOME, PILGRIM, INSTAR, DIVINITY, CIRCUMFERENCE, PRIMES, TOTIENT, KOAN, PARABLE, EMERGE, SACRED, WISDOM, THE. Supply your own with `--crib`.
+
+Each derived key is scored for constant / repeating / arithmetic structure, sequence-identifier hits, English-ness and prime-value readings, and agreement with neighbouring placements. Ranking uses a z-score and p-value against random keys of the **same length**, so a long crib is not favoured just for being long. Scores never drop a placement.
+
+The solved-page guard applies: masters 1–15, 72 and 73 stay excluded unless `--include-solved` is passed. Solved plaintext may still be used as test data.
+
+```bash
+python3 lpknife.py crib --pages 37 --crib WELCOME --modes sub,add,beaufort --baseline 400 --seed 3301
+python3 lpknife.py crib --pages unsolved --cribs default --fskip none,all --out /tmp/crib_unsolved
+python3 lpknife.py crib --pages 4 --crib WISDOM --include-solved
+python3 lpknife.py seqid 2 3 5 7 11 13 17
+python3 lpknife.py seqid --mod 29 1 2 4 6 10 12 16
+python3 lpknife.py run --pages 37 --step "crib_drag:crib=WELCOME;mode=sub;pos=0"
+```
+
+Python API (from `lpknife/`):
+
+```python
+from lpk.crib import crib_drag_pages, drag_crib, DEFAULT_CRIBS
+from lpk.seqid import identify
+
+result = crib_drag_pages('37', cribs=['WELCOME'], modes=['sub'], baseline_trials=400, seed=3301)
+# result['placements'] every placement; result['ranked'] by surprise_z; nothing dropped
+print(identify([2, 3, 5, 7, 11, 13])['matches'][0])
+```
+
+`seqid` matches offsets, mod m, first differences and ratios against primes, prime gaps, φ(n), φ(p), primes−1, Fibonacci/Lucas, squares/triangulars, GP prime values and running sums, digits of π/e/φ/√2, and a bundled OEIS subset (`lpknife/data/oeis_subset.txt.gz`, CC BY-SA 4.0; see `lpknife/data/README.md`).
+
+```bash
+python3 crib_synth_test.py    # must end with: SYNTHETIC PASS
+```
+
+## Cipher-model fit tests
+
+Rule a cipher hypothesis in or out without knowing the key, by comparing statistics. The real ciphertext is fingerprinted (IoC ×29, doublet rate, difference rates, periodic IoC for periods 1–30, Kasiski repeat spacings, unigram flatness, word lengths). Each model then encrypts English, transliterated to Gematria Primus, at the same length and page structure, many times with a seed. The report gives, per statistic, the real page's percentile and z-score in that model's distribution, a combined fit score, and flags when a model cannot reproduce a key feature such as the doublet rate. Scores and flags are information only; every model and every number is kept.
+
+Solved Liber Primus plaintext is used only as calibration / test English, not as a scan. Page sweeps go through the solved-page guard: masters 1–15, 72 and 73 stay excluded unless `--include-solved` is passed.
+
+```bash
+python3 lpknife.py modelfit --pages unsolved --samples 80 --seed 3301
+python3 lpknife.py modelfit --pages 37 --fingerprint-only
+python3 lpknife.py modelfit --pages unsolved --models otp,vigenere_p1,stack --samples 40 --seed 3301
+python3 lpknife.py modelfit --pages 37 --step atbash --samples 40
+python3 modelfit_synth_test.py    # must end with: SYNTHETIC PASS
+```
+
+Python API (from `lpknife/`):
+
+```python
+from lpk.fingerprint import fingerprint
+from lpk.modelfit import run_modelfit
+from lpk.models import register_model, english_corpus
+
+fp = fingerprint(runes, seps=seps, page=37)
+report = run_modelfit(pages='unsolved', samples=80, seed=3301)
+```
+
+`--plaintext solved|words|both` chooses the English source (`solved` = decrypted solved-page plaintext; `words` = `data/american-english` transliterated with `key_to_indices`). `--step` adds a chain model that applies those LPKnife steps to the plaintext as the encipher. `--per-page` fits every selected page as well as the pooled corpus. `--out DIR` writes `modelfit.json` and `modelfit.txt`.
+
+Doublet-avoiding models start from OTP, prime, totient or ciphertext-autokey streams and then apply collision skip, collision increment (+1 or a random nonzero shift), or forbidden-key generation. Partial versions leak a would-be doublet with probability `leak`; `--leak-samples` sweeps the leak grid and estimates the best-fitting leak. Playfair-style no-double digrams and Enigma-style derangements are included as literature comparisons (Playfair: Wikipedia / Army polygraphic manual; Enigma: reflector never maps a letter to itself). The report also lists every surviving doublet with neighbours, separators and boundaries, null tests, and near-doublet rates (difference ±1 and lag-2 equality). `--fingerprint-only` still prints the anatomy. `--no-leak-sweep` skips the leak search.
+
+## Unknown-key search (hill climbing / simulated annealing)
+
+Today a chain can only try keys from lists. `search` looks for keys LPKnife does not already have. It hill-climbs (random restarts) or anneals a fitness built from the quadgram scorer, with optional crib and word bonuses. Ranking, NEAR-MISS flags and null comparisons are information only; every kept plaintext is printed in full.
+
+Key spaces: `vigenere` (periodic, modes `sub`/`add`/`beaufort`/`all`), `substitution` (monoalphabetic over the 29 runes), `columnar` (key length or range), `sub_trans` (substitution then columnar), `autokey` (unknown primer), `stack` (per-loop skip stack with unknown short keys; `--r all` searches the skip rune).
+
+```bash
+python3 lpknife.py search --pages 16-20 --space vigenere --length 7 --mode sub --restarts 16 --iters 2000 --seed 3301 --nulls 8
+python3 lpknife.py search --pages 16-20 --space substitution --method sa --word-bonus 0.001 --restarts 20 --iters 8000 --seed 3301
+python3 lpknife.py search --pages 16 --space columnar --length 4..8 --restarts 16 --iters 800 --seed 3301
+python3 lpknife.py search --pages 16 --space autokey --length 5 --source cipher --mode sub
+python3 lpknife.py search --pages 16 --space stack --length 3 --loops 1 --policy every --r all
+python3 lpknife.py search --profile --space vigenere --length 7
+python3 lpknife.py search --list-spaces
+```
+
+`--length` may be a range (`4..8`). `--method hc` is hill climbing; `--method sa` is simulated annealing (`--schedule geometric|linear`, `--t0`, `--tmin`, `--alpha`). `--workers` splits independent restarts across processes. `--time` is an optional seconds budget per restart. `--seed` makes a run reproducible. `--nulls N` reruns the same search on N shuffles of the ciphertext and reports z and percentile for the best real fitness. The solved-page guard still applies: masters 1–15, 72 and 73 are excluded unless `--include-solved` is passed.
+
+Each run writes `lpk_runs/search-TIMESTAMP/` (`config.json`, `results.jsonl` with every restart best, `top.json`, `summary.md`) and logs the kept solutions to the tried log.
+
+Python API (from `lpknife/`):
+
+```python
+from lpk.search import search_runes, search_pages, profile_search
+
+result = search_runes(runes, space='vigenere', length=7, mode='sub', method='hc',
+                      restarts=16, iters=2000, seed=3301, top_k=5)
+pages = search_pages(pages='16-20', space='substitution', method='sa', seed=3301, nulls=8)
+print(profile_search('vigenere', length=7)['keys_per_second'])
+```
+
+```bash
+python3 search_synth_test.py    # must end with: SYNTHETIC PASS
+```
+
+## Running-key library, key continuation, and page clustering
+
+Public-domain texts live in `runkey_texts/`. Each file is transliterated to Gematria Primus indices. Drop another `.txt` in that folder to add a key. `lp_solved` is the known solved Liber Primus plaintext, used only as a key source. Cicada 2012-2014 puzzle messages are omitted because they are not clearly public domain. Source and licence notes are in `runkey_texts/catalog.json`.
+
+```bash
+python3 lpknife.py runkey --list
+python3 lpknife.py runkey --pages unsolved --texts all --modes sub,add,beaufort --skip none,f --stride 1 --baseline 20 --seed 3301 --workers 4
+python3 lpknife.py runkey --pages 37 --texts liber_al --modes sub --skip none --baseline 4
+python3 lpknife.py run --pages 37 --step "runkey:text=emerson_self_reliance;offset=0..50;op=sub;skip=none"
+python3 lpknife.py run --pages 16+17+18 --continue-key --step "runkey:text=liber_al;offset=0;op=sub"
+python3 lpknife.py stack --pages 16+17 --keys DIVINITY --modes sub --policy none --continue-key
+python3 lpknife.py cluster --pages unsolved
+python3 runkey_synth_test.py    # must end with: SYNTHETIC PASS
+```
+
+The sweep scores every offset (or every `--stride` offsets) for each text, mode and skip setting. `--skip f` leaves ciphertext F unchanged and does not advance the key. Ranking uses a shuffled copy of the same key, same length, same max-over-sweep rule, and reports a per-page z-score and percentile. Baselines are information only. Every scored offset is kept in the sweep arrays; the CLI prints the top decrypts in full.
+
+`--continue-key` joins the selected pages in order and lets the keystream continue instead of restarting on each page. Separators stay on their pages. A skip rune still does not consume a key symbol after the join. `run --continue-key` does the same for keyed chain steps. `stack --continue-key` continues each loop key across the join.
+
+`cluster` groups pages by IoC, periodic IoC, doublet rate, unigram and difference profiles, plus pairwise cross-IoC / Friedman-style comparisons. It prints the assignments, the full pairwise matrix, and a short report.
+
+Solved master pages 1-15, 72 and 73 stay excluded from `runkey` and `cluster` unless `--include-solved` is passed. Using solved plaintext as a key is allowed.
 
 ## Adding your own step
 
@@ -377,6 +503,7 @@ Values can be swept with commas, as usual:
 * The words score on rune text counts overlapping sub-words. ioc and low_entropy rankings are topped by degenerate outputs such as all F.
 * Shuffled controls do not apply to sweeps (the expected-by-chance column is the comparison there).
 * Runs keep one page's outputs in memory; very large scans are better split by page.
+* Unknown-key search can overfit: a high quadgram score on a short page is not a solve. Compare with the shuffled-ciphertext null. First-letter quadgrams cannot tell N from NG or O from OE; `--word-bonus` helps with that. Rare runes (appearing once or twice) may stay ambiguous.
 
 ## Workbench Web UI
 

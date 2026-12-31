@@ -28,6 +28,8 @@ def add_stack_parser(sub):
     p.add_argument('--include-solved', action='store_true',
                    help='also run on already-solved master pages (1-15, 72, 73); excluded by default')
     p.add_argument('--concat', action='store_true', help='join the selected pages into one stream')
+    p.add_argument('--continue-key', action='store_true', dest='continue_key',
+                   help='continue each loop key across the selected pages in order')
     p.add_argument('--runes', help='rune slice start:end')
     p.add_argument('--lines')
     p.add_argument('--section')
@@ -73,9 +75,12 @@ def _units(pages, concat, runes, lines, section, include_solved):
 
 def handle_stack(a):
     include = bool(a.include_solved)
-    units = _units(a.pages, a.concat, a.runes, a.lines, a.section, include)
+    continue_key = bool(getattr(a, 'continue_key', False))
+    units = _units(a.pages, a.concat or continue_key, a.runes, a.lines, a.section, include)
     if not units:
         return 1
+    if continue_key and not a.concat:
+        print('continue-key: stack keystream continues across the selected pages in order')
 
     keys = parse_keys(a.keys)
     n = len(keys)

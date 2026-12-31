@@ -41,7 +41,9 @@ def listing(what, name, include_solved=False):
         print('quad = English four-letter score over letters only; qstrict = same but non-letters count against;\n'
               'words = total length of dictionary words; cribs = Cicada vocabulary; printable; ioc (1.0 = random);\n'
               'low_entropy; magic = file signatures at any position (longer signatures weigh more).\n'
-              'near-miss = garbled text whose IoC still looks English (hint only; nothing is dropped).')
+              'near-miss = garbled text whose IoC still looks English (hint only; nothing is dropped).\n'
+              'Bits, hex and raw bytes are scored too: bits are packed, hex is decoded, then letter IoC\n'
+              'or byte-level IoC/entropy is compared with an English-ASCII calibration.')
         print('File signatures: ' + ', '.join(n for n, _ in MAGICS))
     elif what == 'pages':
         nums = select_pages(name or 'all', include_solved=include_solved)
@@ -142,14 +144,16 @@ def main(argv=None):
     r.add_argument('--sweep', help='key(s) to sweep at every offset: 761,interconnectedness,path')
     r.add_argument('--sweep-op', choices=('xor', 'add', 'sub', 'mod29_sub', 'mod29_add'))
     r.add_argument('--sweep-offsets', help='all or start:end')
-    r.add_argument('--max-hits', type=int, help='stored hits per signature in a sweep (counts are always complete)')
+    r.add_argument('--max-hits', type=int, help='stored hits per signature in a sweep (counts are always complete; near-miss offsets use the same cap, at least 5000)')
     r.add_argument('--skip-tried', action='store_true', default=None, help='skip recipes already logged as dead in tried_log.json')
     r.add_argument('--no-log-tried', action='store_true', help='do not write this run to tried_log.json')
     r.add_argument('--tried-log', help='path to tried_log.json (default: lpknife/tried_log.json)')
     r.add_argument('--yes', action='store_true', help='do not ask before a large run')
     r.add_argument('--dry-run', action='store_true', help='show the size estimate only')
     r.add_argument('--near-miss', action='store_true', dest='near_miss',
-                   help='print every near-miss output in full (garbled text with English-like IoC)')
+                   help='print every near-miss output in full (garbled text with English-like IoC; also applies to --sweep)')
+    r.add_argument('--continue-key', action='store_true', dest='continue_key',
+                   help='continue keyed steps across the selected pages in order instead of restarting each page')
 
     l = sub.add_parser('list', help='list steps | transforms | readings | scorers | presets | pages')
     l.add_argument('what', choices=('steps', 'transforms', 'readings', 'scorers', 'presets', 'pages'))
@@ -186,6 +190,16 @@ def main(argv=None):
     p.add_argument('--include-solved', action='store_true', help='allow replaying a result on already-solved pages')
     from .stack_cli import add_stack_parser
     add_stack_parser(sub)
+    from .crib_cli import add_crib_parsers
+    add_crib_parsers(sub)
+    from .modelfit_cli import add_modelfit_parser
+    add_modelfit_parser(sub)
+    from .search_cli import add_search_parser
+    add_search_parser(sub)
+    from .runkey_cli import add_runkey_parser
+    add_runkey_parser(sub)
+    from .cluster_cli import add_cluster_parser
+    add_cluster_parser(sub)
     a = ap.parse_args(argv)
     try:
         if a.cmd == 'list':
@@ -195,6 +209,36 @@ def main(argv=None):
         elif a.cmd == 'stack':
             from .stack_cli import handle_stack
             rc = handle_stack(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'crib':
+            from .crib_cli import handle_crib
+            rc = handle_crib(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'seqid':
+            from .crib_cli import handle_seqid
+            rc = handle_seqid(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'modelfit':
+            from .modelfit_cli import handle_modelfit
+            rc = handle_modelfit(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'search':
+            from .search_cli import handle_search
+            rc = handle_search(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'runkey':
+            from .runkey_cli import handle_runkey
+            rc = handle_runkey(a)
+            if rc:
+                sys.exit(rc)
+        elif a.cmd == 'cluster':
+            from .cluster_cli import handle_cluster
+            rc = handle_cluster(a)
             if rc:
                 sys.exit(rc)
         elif a.cmd == 'ui':
@@ -230,6 +274,12 @@ def main(argv=None):
                 sys.exit('give --preset and/or --step (or use: lpknife.py wizard)')
             # The opt-in applies to this invocation only; presets and saved configs cannot enable it.
             cfg['include_solved'] = bool(a.include_solved)
+            if getattr(a, 'continue_key', False):
+                from .continue_cli import handle_continue_run
+                rc = handle_continue_run(cfg, include_solved=bool(a.include_solved))
+                if rc:
+                    sys.exit(rc)
+                return
             res = engine.run(cfg, yes=a.yes, dry=a.dry_run)
             if res and res.get('excluded_solved') and res.get('dir') is None:
                 sys.exit(1)

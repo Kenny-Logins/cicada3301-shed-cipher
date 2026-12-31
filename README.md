@@ -1,5 +1,7 @@
 # 🦗 The Shed Cipher
 
+[![CI](https://github.com/Kenny-Logins/cicada3301-shed-cipher/actions/workflows/ci.yml/badge.svg)](https://github.com/Kenny-Logins/cicada3301-shed-cipher/actions/workflows/ci.yml)
+
 **A proof of concept, not a solution to Liber Primus.** I haven't solved it.
 
 I've been chewing on this since 2019. Cicada 3301 gave us Liber Primus and also an original guitar piece, *Interconnectedness*. Why compose new music when any audio file can hide data? What if the composition itself is part of the puzzle?

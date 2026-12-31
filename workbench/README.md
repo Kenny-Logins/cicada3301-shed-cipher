@@ -51,7 +51,7 @@ docker compose -f workbench/compose.yaml up -d
 
 Solved master pages (1–15, 72 and 73) are excluded by default from chain runs and custom Rune Select input. The results show which pages were excluded. Check **Include solved pages** (off by default) to include them; this corresponds to the CLI flag `--include-solved`. Known Solves presets therefore need this checkbox. A solved page can still be used as a key, and the Page Explorer can still display it.
 
-**Skip tried (dead)** is off by default in both the Workbench and the CLI; enable it to skip recipes logged as dead. The Workbench uses the shared engine to select, guard and load pages, and keeps its own execution loop for custom selections, per-step traces and interactive results.
+**Skip tried (dead)** is off by default in both the Workbench and the CLI; enable it to skip recipes logged as dead. The Workbench and the CLI share one execute-and-score core (`lpk.engine.execute_and_score`), including custom Rune Select input, per-step traces, the NEAR-MISS flag and the solved-page guard.
 
 ## Local security
 
