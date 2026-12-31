@@ -41,11 +41,11 @@ def add_runkey_parser(sub):
     p.add_argument('--near-miss-top', type=int, default=20, dest='near_miss_top',
                    help='near-miss decrypts printed/saved per page and text (default 20; 0 = all)')
     p.add_argument('--near-miss-nulls', type=int, default=4096, dest='near_miss_nulls',
-                   help='starting null decrypts per page (default 4096; 0 = skip nulls)')
+                   help='starting null decrypts per (mode, skip) variant (default 4096; 0 = skip nulls)')
     p.add_argument('--near-miss-min-null-hits', type=int, default=20, dest='near_miss_min_null_hits',
-                   help='keep sampling until this many null near-miss hits (default 20; 0 = fixed sample)')
+                   help='keep sampling each variant until this many null near-miss hits (default 20; 0 = fixed sample)')
     p.add_argument('--near-miss-nulls-max', type=int, default=262144, dest='near_miss_nulls_max',
-                   help='cap on adaptive null decrypts per page (default 262144)')
+                   help='cap on adaptive null decrypts per (mode, skip) variant (default 262144)')
     p.add_argument('--workers', type=int, default=1, help='1-4 page/text workers')
     p.add_argument('--list', action='store_true', dest='list_texts', help='list library texts and exit')
     p.add_argument('--out', help='write results.jsonl, scores.jsonl, summary.txt, near_miss_report.json and near_miss_report.tsv under this folder')
@@ -191,11 +191,19 @@ def handle_runkey(a):
             scan = tr.get('near_miss_scan') or {}
             hits = scan.get('hits') or []
             print(
-                f"   near-miss scan: outputs={scan.get('n', 0)}  readable={scan.get('readable', 0)}  "
+                f"   near-miss scan: outputs={scan.get('n', 0)}  quad_pass={scan.get('quad_pass', 0)}  "
+                f"readable={scan.get('readable', 0)}  "
                 f"near_miss={scan.get('near_miss', 0)}  poly={scan.get('polyalphabetic', 0)}  "
                 f"other={scan.get('other', 0)}  kept={scan.get('hits_kept', 0)}  "
                 f"top={near_miss_top if near_miss_top else 'all'}"
             )
+            readable_hits = scan.get('readable_hits') or []
+            if readable_hits:
+                print('   readable decrypts (full text; quad >= -6.20 and English-like IoC):')
+                for rec in readable_hits:
+                    rec = dict(rec, text_id=tr['text_id'])
+                    _print_full(rec, prefix='   ')
+                    print()
             if hits:
                 print('   near-miss decrypts (full text; ranked by quadgram; counts above are complete):')
                 for rec in hits:
@@ -258,9 +266,16 @@ def handle_runkey(a):
             f"cap={null.get('nulls_max', near_miss_nulls_max)}  "
             f"cap_reached={bool(null.get('cap_reached'))}"
         )
+        for vid, vc in (null.get('variants') or {}).items():
+            print(
+                f"   variant {vid}: n={vc.get('n', 0)}  near_miss_hits={vc.get('near_miss', 0)}  "
+                f"readable_hits={vc.get('readable', 0)}  quad_pass_hits={vc.get('quad_pass', 0)}  "
+                f"cap_reached={bool(vc.get('cap_reached'))}"
+            )
     totals = result.get('near_miss_totals') or {}
     print(
-        f"Near-miss totals: outputs={totals.get('n', 0)}  readable={totals.get('readable', 0)}  "
+        f"Near-miss totals: outputs={totals.get('n', 0)}  quad_pass={totals.get('quad_pass', 0)}  "
+        f"readable={totals.get('readable', 0)}  "
         f"near_miss={totals.get('near_miss', 0)}  poly={totals.get('polyalphabetic', 0)}  "
         f"other={totals.get('other', 0)}"
     )
@@ -280,7 +295,7 @@ def handle_runkey(a):
                  null=p.get('near_miss_null'),
                  texts=[dict(text_id=tr['text_id'],
                              scan={k: (tr.get('near_miss_scan') or {}).get(k)
-                                   for k in ('n', 'readable', 'near_miss', 'polyalphabetic',
+                                   for k in ('n', 'quad_pass', 'readable', 'near_miss', 'polyalphabetic',
                                              'other', 'hits_kept', 'top', 'variants')},
                              expectation=tr.get('near_miss_expectation'))
                         for tr in p['texts']])
@@ -308,6 +323,7 @@ def handle_runkey(a):
                         polyalphabetic=scan.get('polyalphabetic'),
                         other=scan.get('other'),
                         readable=scan.get('readable'),
+                        quad_pass=scan.get('quad_pass'),
                         near_miss_expectation=tr.get('near_miss_expectation'),
                     )), ensure_ascii=False) + '\n')
         nm_path = os.path.join(a.out, 'near_misses.jsonl')

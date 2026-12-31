@@ -27,15 +27,101 @@ MAX_PERIOD = 12
 # English-like: clearly above random, and inside the calibrated English spread.
 Z_RANDOM_MIN = 3.0
 Z_ENGLISH_MAX = 3.0
-# Quad at or above the tried-log lead line already looks like a readable solve.
-# Readable, everywhere in LPKnife, means this same test on the scored output:
-# quad is not None and quad >= GARBLED_QUAD. A readable output is not a near-miss.
+# Quad at or above the tried-log lead line. This is the quad-only gate.
+# ``quad_pass`` means quad is not None and quad >= GARBLED_QUAD.
+# Readable, everywhere in LPKnife, needs more than that gate:
+#   n >= MIN_LEN: quad_pass AND English-like IoC
+#     (|z_english| <= 3 and z_random >= 3; bytes also need English-like entropy)
+#   n < MIN_LEN: a length-aware stricter quad threshold, calibrated so uniform
+#     random streams of that length and alphabet pass less than 1e-4 of the time.
+# A readable output is not a near-miss. A quad_pass output with ordinary IoC
+# is neither readable nor a near-miss.
 GARBLED_QUAD = CALIBRATION['lead_threshold']  # -6.20
+SHORT_READABLE_PASS_MAX = 1e-4
+
+# Short readable quad thresholds for n = 8..49. Lengths below 8 have no
+# quadgram score (score() returns None). Calibrated on 500,000 uniform random
+# streams per length (seed 3301) and checked on a 1,000,000-stream holdout
+# (seed 3400): every stored threshold had holdout pass rate < 1e-4.
+# GP29 uses Gematria Primus rune streams scored as Latin letters.
+# latin26 uses uniform random A-Z letters.
+SHORT_QUAD_GP29 = {
+    8: -3.712752, 9: -3.917171, 10: -4.059834, 11: -4.173110, 12: -4.300785,
+    13: -4.392599, 14: -4.468829, 15: -4.575481, 16: -4.640621, 17: -4.747091,
+    18: -4.799472, 19: -4.903220, 20: -4.959653, 21: -5.030625, 22: -5.064681,
+    23: -5.145965, 24: -5.194831, 25: -5.271694, 26: -5.285846, 27: -5.359761,
+    28: -5.372381, 29: -5.438701, 30: -5.476996, 31: -5.522568, 32: -5.558929,
+    33: -5.559590, 34: -5.613072, 35: -5.669359, 36: -5.662832, 37: -5.710758,
+    38: -5.733863, 39: -5.744946, 40: -5.783869, 41: -5.795484, 42: -5.814596,
+    43: -5.856855, 44: -5.862039, 45: -5.895371, 46: -5.930093, 47: -5.930908,
+    48: -5.965281, 49: -5.972669,
+}
+SHORT_QUAD_LATIN26 = {
+    8: -4.205675, 9: -4.420110, 10: -4.672886, 11: -4.831488, 12: -5.023461,
+    13: -5.180477, 14: -5.341893, 15: -5.487794, 16: -5.537544, 17: -5.664929,
+    18: -5.811722, 19: -5.905183, 20: -5.967602, 21: -6.043696, 22: -6.133423,
+    23: -6.198629, 24: -6.271500, 25: -6.313279, 26: -6.340146, 27: -6.420048,
+    28: -6.458515, 29: -6.489922, 30: -6.534853, 31: -6.586910, 32: -6.599341,
+    33: -6.667872, 34: -6.684954, 35: -6.693586, 36: -6.763372, 37: -6.773416,
+    38: -6.797188, 39: -6.838099, 40: -6.835903, 41: -6.863158, 42: -6.866572,
+    43: -6.892569, 44: -6.947910, 45: -6.942439, 46: -6.972769, 47: -6.992091,
+    48: -7.027288, 49: -7.032917,
+}
+
+
+def is_quad_pass(quad) -> bool:
+    """True when the quadgram score is at least -6.20. This is not the readable test."""
+    return quad is not None and float(quad) >= GARBLED_QUAD
 
 
 def is_readable_quad(quad) -> bool:
-    """True when the quadgram score is in the readable range used by the near-miss detector."""
-    return quad is not None and float(quad) >= GARBLED_QUAD
+    """Quad-only gate. Kept as the name of the old quad >= -6.20 check.
+
+    Readable itself is ``is_readable``. Callers that need the old count should
+    use ``is_quad_pass`` / the ``quad_pass`` field.
+    """
+    return is_quad_pass(quad)
+
+
+def short_quad_threshold(n, alphabet='gp29'):
+    """Quad threshold for readable on texts shorter than MIN_LEN. None if unscored."""
+    n = int(n or 0)
+    if n < 8:
+        return None
+    if n >= MIN_LEN:
+        return GARBLED_QUAD
+    table = SHORT_QUAD_GP29 if alphabet == 'gp29' else SHORT_QUAD_LATIN26
+    if n in table:
+        return float(table[n])
+    # Unknown short length: use the strictest stored neighbour.
+    keys = [k for k in table if k <= n] or list(table)
+    return float(table[max(keys)])
+
+
+def is_readable(quad, n=None, ioc=None, alphabet='gp29', english_like=None,
+                z_english=None, z_random=None) -> bool:
+    """Single readable test used by score(), detect(), sweep, runkey, stack and search.
+
+    Length at least MIN_LEN: quad >= -6.20 and English-like IoC.
+    Shorter texts: quad at least the length-aware short threshold.
+    """
+    if quad is None:
+        return False
+    n = 0 if n is None else int(n)
+    q = float(quad)
+    if n < MIN_LEN:
+        thr = short_quad_threshold(n, alphabet)
+        return thr is not None and q >= thr
+    if not is_quad_pass(q):
+        return False
+    if english_like is not None:
+        return bool(english_like)
+    if z_english is not None and z_random is not None:
+        return float(z_random) >= Z_RANDOM_MIN and abs(float(z_english)) <= Z_ENGLISH_MAX
+    if ioc is None:
+        return False
+    like, _, _, _, _ = _english_like(float(ioc), n, _model_for(alphabet or 'gp29'))
+    return bool(like)
 
 # Known solves, used only to measure English IoC / frequencies. Not a page scan.
 _SOLVED_PLAINTEXT = (
@@ -267,6 +353,9 @@ def calibration():
         min_len=MIN_LEN, min_col_len=MIN_COL_LEN,
         z_random_min=Z_RANDOM_MIN, z_english_max=Z_ENGLISH_MAX,
         garbled_quad=GARBLED_QUAD,
+        short_readable_pass_max=SHORT_READABLE_PASS_MAX,
+        short_quad_gp29=dict(SHORT_QUAD_GP29),
+        short_quad_latin26=dict(SHORT_QUAD_LATIN26),
     )
 
 
@@ -487,7 +576,7 @@ def detect(stream, sc=None):
         z_english=None, z_random=None, english_like=False, garbled=False,
         too_short=False, hint=None, hint_kind=None, periodic=None,
         quad=quad, words=words, note='hint only; every output is still kept',
-        view=None, entropy=None,
+        view=None, entropy=None, readable=False, quad_pass=False,
     )
     if not extracted:
         info['reason'] = 'output is not in a language alphabet this detector calibrates'
@@ -531,12 +620,16 @@ def detect(stream, sc=None):
         if col_like and (not like or row['ioc'] > ioc + bump):
             if periodic_hit is None or row['ioc'] > periodic_hit['ioc']:
                 periodic_hit = row
+    readable = is_readable(
+        quad, n=n, ioc=ioc, alphabet=alphabet, english_like=like,
+        z_english=z_eng, z_random=z_rnd,
+    )
     info.update(
         alphabet=alphabet, n=n, ioc=ioc, mean_english=model['mean'],
         z_english=z_eng, z_random=z_rnd, english_like=like, garbled=garbled,
         too_short=n < MIN_LEN, sd_english=sd_e, sd_random=sd_r,
         periodic=periodic_hit, periodic_scan=periodic_rows, view=view, entropy=ent,
-        quad=quad,
+        quad=quad, readable=readable, quad_pass=is_quad_pass(quad),
     )
     if n < MIN_LEN:
         info['reason'] = f'length {n} is below the minimum {MIN_LEN} for a near-miss flag'
@@ -545,7 +638,12 @@ def detect(stream, sc=None):
         info['reason'] = 'no quadgram score, so the text is not judged garbled'
         return info
     if not garbled:
-        info['reason'] = 'quadgram score is already in the readable range'
+        if readable:
+            info['reason'] = 'readable: quadgram is at least -6.20 and IoC is English-like'
+        else:
+            info['reason'] = (
+                'quadgram is at least -6.20, but IoC is not English-like, so the output is not readable'
+            )
         return info
     if like:
         hint = _hint(seq, model, periodic_hit)
@@ -569,10 +667,12 @@ def annotate(stream, sc):
     """Add near-miss fields onto a score dict. Does not remove any existing field."""
     info = detect(stream, sc)
     sc['near_miss'] = bool(info['near_miss'])
+    sc['readable'] = bool(info.get('readable'))
+    sc['quad_pass'] = bool(info.get('quad_pass'))
     sc['near_miss_info'] = {k: info[k] for k in (
         'alphabet', 'n', 'ioc', 'mean_english', 'z_english', 'z_random',
         'english_like', 'garbled', 'too_short', 'hint', 'hint_kind', 'periodic',
-        'reason', 'note', 'view', 'entropy') if k in info}
+        'reason', 'note', 'view', 'entropy', 'readable', 'quad_pass') if k in info}
     return sc
 
 

@@ -324,6 +324,8 @@ def per_loop_skip_stack(
         new_index0=new_index0,
         near_miss=bool(sc.get('near_miss')),
         near_miss_info=sc.get('near_miss_info'),
+        readable=bool(sc.get('readable')),
+        quad_pass=bool(sc.get('quad_pass')),
     )
 
 
@@ -529,7 +531,8 @@ def format_stack_row(result: dict, page_label: str, rank_info: Optional[dict] = 
         nm = f"  NEAR-MISS ioc={info.get('ioc', sc.get('ioc'))} hint={info.get('hint_kind')}"
     lines.append(
         f"  final quad={qtxt}  ioc={sc.get('ioc')}  words={sc.get('words')}  "
-        f"cribs={sc.get('cribs')}{nm}"
+        f"cribs={sc.get('cribs')}  readable={bool(sc.get('readable'))}  "
+        f"quad_pass={bool(sc.get('quad_pass'))}{nm}"
     )
     lines.append(f"  final text: {sc.get('text')}")
     if rank_info:

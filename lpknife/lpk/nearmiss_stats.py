@@ -32,11 +32,11 @@ def hint_bucket(hint_kind) -> str:
 
 
 def empty_counts() -> dict:
-    return dict(n=0, near_miss=0, polyalphabetic=0, other=0, readable=0)
+    return dict(n=0, near_miss=0, polyalphabetic=0, other=0, readable=0, quad_pass=0)
 
 
 def add_counts(dst: dict, src: dict) -> dict:
-    for key in ('n', 'near_miss', 'polyalphabetic', 'other', 'readable'):
+    for key in ('n', 'near_miss', 'polyalphabetic', 'other', 'readable', 'quad_pass'):
         dst[key] = int(dst.get(key) or 0) + int(src.get(key) or 0)
     return dst
 
@@ -49,6 +49,8 @@ def tally_flags(flags: Iterable[dict], n_outputs: Optional[int] = None) -> dict:
         seen += 1
         if row.get('readable'):
             counts['readable'] += 1
+        if row.get('quad_pass'):
+            counts['quad_pass'] += 1
         if not row.get('near_miss'):
             continue
         counts['near_miss'] += 1
@@ -214,13 +216,13 @@ def expectation_row(observed: int, n_outputs: int, null_hits: int, null_n: int,
 
 def compare_counts(observed: dict, null_counts: dict, n_tests: int = 1,
                    alpha: float = ALPHA) -> dict:
-    """Expectation rows for total / polyalphabetic / other / readable."""
+    """Expectation rows for total / polyalphabetic / other / readable / quad_pass."""
     n_outputs = int(observed.get('n') or 0)
     null_n = int(null_counts.get('n') or 0)
     cap_reached = bool(null_counts.get('cap_reached'))
     min_null_hits = int(null_counts.get('min_null_hits') or 0)
     out = {}
-    for key in ('near_miss', 'polyalphabetic', 'other', 'readable'):
+    for key in ('near_miss', 'polyalphabetic', 'other', 'readable', 'quad_pass'):
         out[key] = expectation_row(
             int(observed.get(key) or 0), n_outputs,
             int(null_counts.get(key) or 0), null_n,
@@ -229,6 +231,67 @@ def compare_counts(observed: dict, null_counts: dict, n_tests: int = 1,
         )
     out['observed'] = dict(observed)
     out['null'] = dict(null_counts)
+    return out
+
+
+def compare_summed_variants(variant_expectations: Sequence[dict], n_tests: int = 1,
+                            alpha: float = ALPHA) -> dict:
+    """All-row comparison: expected counts are the sum of the per-variant expected counts.
+
+    Each variant has its own null sample, so the all-row decision uses the
+    Poisson upper tail of the observed sum given that summed expected count.
+    Per-variant rows keep the conditional binomial test.
+    """
+    n_tests = max(1, int(n_tests))
+    alpha = float(alpha)
+    out = {}
+    observed_all = {}
+    for key in ('near_miss', 'polyalphabetic', 'other', 'readable', 'quad_pass'):
+        rows = [(exp or {}).get(key) or {} for exp in variant_expectations]
+        if not rows or any(r.get('expected') is None and r.get('verdict') == VERDICT_NO_NULL for r in rows):
+            observed = sum(int(r.get('observed') or 0) for r in rows)
+            n_outputs = sum(int(r.get('n_outputs') or 0) for r in rows)
+            out[key] = expectation_row(observed, n_outputs, 0, 0, n_tests=n_tests, alpha=alpha)
+            observed_all[key] = observed
+            continue
+        observed = sum(int(r.get('observed') or 0) for r in rows)
+        n_outputs = sum(int(r.get('n_outputs') or 0) for r in rows)
+        expected = sum(float(r.get('expected') or 0.0) for r in rows)
+        expected_decision = sum(float(r.get('expected_decision') or 0.0) for r in rows)
+        null_hits = sum(int(r.get('null_hits') or 0) for r in rows)
+        null_n = sum(int(r.get('null_n') or 0) for r in rows)
+        used_bound = any(r.get('used_rate_upper_bound') for r in rows)
+        cap_reached = any(r.get('cap_reached') for r in rows)
+        min_null_hits = max((int(r.get('min_null_hits') or 0) for r in rows), default=0)
+        p_point = poisson_upper_tail(observed, expected) if expected > 0 else (
+            1.0 if observed <= 0 else 0.0
+        )
+        p_decision = poisson_upper_tail(observed, expected_decision) if expected_decision > 0 else (
+            1.0 if observed <= 0 else 0.0
+        )
+        p_bonf = None if p_decision is None else min(1.0, p_decision * n_tests)
+        ratio = None if expected <= 0 else (observed / expected)
+        above = (
+            p_bonf is not None
+            and observed > expected
+            and observed > expected_decision
+            and p_bonf < alpha
+        )
+        out[key] = dict(
+            observed=observed, n_outputs=n_outputs, null_hits=null_hits, null_n=null_n,
+            null_rate=None if null_n <= 0 else (null_hits / null_n),
+            expected=expected, expected_decision=expected_decision, ratio=ratio,
+            p_poisson=p_point, p_conditional=None, p_decision=p_decision,
+            p_bonferroni=p_bonf, n_tests=n_tests, alpha=alpha,
+            alpha_bonferroni=alpha / n_tests,
+            verdict=VERDICT_ABOVE if above else VERDICT_CHANCE,
+            used_rate_upper_bound=used_bound, underpowered=False,
+            cap_reached=cap_reached, min_null_hits=min_null_hits,
+            test='poisson on summed per-variant expected counts',
+        )
+        observed_all[key] = observed
+    out['observed'] = observed_all
+    out['null'] = dict(summed=True)
     return out
 
 
@@ -258,7 +321,7 @@ def format_expected(expected) -> str:
 
 def summary_header() -> str:
     return (
-        'page  text  mode  skip  outputs  readable  near_miss  poly  other  '
+        'page  text  mode  skip  outputs  quad_pass  readable  near_miss  poly  other  '
         'null_n  null_hits  expected  expected_decision  ratio  p_poisson  p_bonferroni  verdict'
     )
 
@@ -270,7 +333,7 @@ def format_summary_line(row: dict) -> str:
     total = exp.get('near_miss') or {}
     return (
         f"{row.get('page', '')}  {row.get('text_id', '')}  {row.get('mode', 'all')}  "
-        f"{skip_s}  {row.get('n', 0)}  {row.get('readable', 0)}  {row.get('near_miss', 0)}  "
+        f"{skip_s}  {row.get('n', 0)}  {row.get('quad_pass', 0)}  {row.get('readable', 0)}  {row.get('near_miss', 0)}  "
         f"{row.get('polyalphabetic', 0)}  {row.get('other', 0)}  "
         f"{total.get('null_n', row.get('null_n', 'n/a'))}  "
         f"{total.get('null_hits', 'n/a')}  "
@@ -295,11 +358,14 @@ def format_report(rows: Sequence[dict], n_tests: int, alpha: float = ALPHA,
         'The decision p-value is a conditional binomial test of the observed count '
         'against the null hits, which accounts for uncertainty in the estimated null rate. '
         'The Poisson upper tail is also printed; it treats the expected count as known.',
-        'Readable means the scored quadgram is at least -6.20, the same readable range '
-        'the near-miss detector uses. A readable output is not a near-miss.',
-        f'Null sample: shuffled ciphertext of the same page, same texts/modes/skips, '
-        f'seed={seed}'
-        + (f', null outputs scored={null_n}.' if null_n is not None else '.'),
+        'Readable means quad >= -6.20 AND English-like IoC when length is at least 50 '
+        '(|z_english| <= 3 and z_random >= 3). Shorter texts need the length-aware '
+        'quad threshold in lpk.nearmiss. quad_pass is the old quad-only count. '
+        'A readable output is not a near-miss.',
+        f'Null sample: one shuffled-ciphertext sample per (mode, skip) variant, '
+        f'seed={seed}. The all row expected count is the sum of the per-variant '
+        f'expected counts.'
+        + (f' Starting nulls per variant={null_n}.' if null_n is not None else ''),
         'Hint split: poly = polyalphabetic hint; other = transposition, substitution or unknown.',
         '',
         summary_header(),
@@ -307,7 +373,8 @@ def format_report(rows: Sequence[dict], n_tests: int, alpha: float = ALPHA,
     for row in rows:
         lines.append(format_summary_line(row))
         exp = row.get('expectation') or {}
-        for key, label in (('polyalphabetic', 'poly'), ('other', 'other'), ('readable', 'readable')):
+        for key, label in (('polyalphabetic', 'poly'), ('other', 'other'),
+                           ('readable', 'readable'), ('quad_pass', 'quad_pass')):
             part = exp.get(key) or {}
             if not part:
                 continue
@@ -341,7 +408,7 @@ def format_report(rows: Sequence[dict], n_tests: int, alpha: float = ALPHA,
 
 def tsv_rows(rows: Sequence[dict]) -> str:
     header = [
-        'page', 'text_id', 'mode', 'skip', 'outputs', 'readable', 'near_miss',
+        'page', 'text_id', 'mode', 'skip', 'outputs', 'quad_pass', 'readable', 'near_miss',
         'polyalphabetic', 'other', 'null_n', 'null_hits', 'null_rate',
         'expected', 'expected_decision', 'ratio', 'p_poisson', 'p_decision',
         'p_bonferroni', 'n_tests', 'verdict',
@@ -361,6 +428,7 @@ def tsv_rows(rows: Sequence[dict]) -> str:
             row.get('mode', 'all'),
             'none' if skip is None or skip == '' else skip,
             row.get('n', 0),
+            row.get('quad_pass', 0),
             row.get('readable', 0),
             row.get('near_miss', 0),
             row.get('polyalphabetic', 0),

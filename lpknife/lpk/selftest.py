@@ -490,7 +490,8 @@ def near_miss_features():
     plain = score(Stream('num', sample, mod=29))
     check('real English is not called a near-miss (quad already readable)',
           plain['near_miss'] is False and plain['quad'] is not None and plain['quad'] >= -6.20
-          and plain['near_miss_info']['english_like'] is True)
+          and plain['near_miss_info']['english_like'] is True
+          and plain.get('readable') is True and plain.get('quad_pass') is True)
 
     rev = score(Stream('num', list(reversed(sample)), mod=29))
     check('transposed English flags as a near-miss with a transposition hint',

@@ -31,11 +31,14 @@ from .nearmiss import (
     _model_for,
     _sd_at,
     detect,
-    is_readable_quad,
+    is_quad_pass,
+    is_readable,
+    short_quad_threshold,
 )
 from .nearmiss_stats import (
     add_counts,
     compare_counts,
+    compare_summed_variants,
     empty_counts,
     hint_bucket,
 )
@@ -273,7 +276,8 @@ def score_decrypt(cipher, seps, key, offset, mode, skip, page=None) -> dict:
     sc = score(stream)
     return dict(plain=plain, score=sc, text=sc.get('text'), quad=sc.get('quad'),
                 ioc=sc.get('ioc'), near_miss=bool(sc.get('near_miss')),
-                near_miss_info=sc.get('near_miss_info'))
+                near_miss_info=sc.get('near_miss_info'),
+                readable=bool(sc.get('readable')), quad_pass=bool(sc.get('quad_pass')))
 
 
 def _max_quad(sweep) -> float:
@@ -331,6 +335,23 @@ def _english_like_mask(ioc, n, model):
     return (z_rnd >= Z_RANDOM_MIN) & (np.abs(z_eng) <= Z_ENGLISH_MAX)
 
 
+def _quad_pass_mask(quads):
+    quads = np.asarray(quads, dtype=np.float64)
+    return (~np.isnan(quads)) & (quads >= GARBLED_QUAD)
+
+
+def _readable_mask(quads, like, n):
+    """Vectorised form of nearmiss.is_readable for GP rune rows of length n."""
+    quads = np.asarray(quads, dtype=np.float64)
+    scored = ~np.isnan(quads)
+    if n < MIN_LEN:
+        thr = short_quad_threshold(n, 'gp29')
+        if thr is None:
+            return np.zeros(len(quads), dtype=bool)
+        return scored & (quads >= float(thr))
+    return scored & (quads >= GARBLED_QUAD) & np.asarray(like, dtype=bool)
+
+
 def _periodic_candidate_mask(plain, iocs, like, model):
     """Rows whose column IoC could raise the leftover-polyalphabetic flag."""
     n = plain.shape[1]
@@ -383,6 +404,7 @@ def scan_near_misses(cipher, seps, key, modes=None, skips=None, stride=1,
     totals = empty_counts()
     variants = []
     hits = []
+    readable_hits = []
     t0 = time.perf_counter()
     page0 = None if not page else (page[0] if isinstance(page, (list, tuple)) else page)
 
@@ -413,11 +435,24 @@ def scan_near_misses(cipher, seps, key, modes=None, skips=None, stride=1,
                 n = plain.shape[1]
                 like = _english_like_mask(iocs, n, model)
                 garbled = np.isnan(quads) | (quads < GARBLED_QUAD)
-                readable = (~np.isnan(quads)) & (quads >= GARBLED_QUAD)  # same rule as is_readable_quad
+                quad_pass = _quad_pass_mask(quads)
+                readable = _readable_mask(quads, like, n)
                 period_hit = _periodic_candidate_mask(plain, iocs, like, model)
                 cand = garbled & (like | period_hit)
                 counts['n'] += len(off)
+                counts['quad_pass'] += int(quad_pass.sum())
                 counts['readable'] += int(readable.sum())
+                for i in np.nonzero(readable)[0]:
+                    seq = [int(v) for v in plain[i]]
+                    readable_hits.append(dict(
+                        mode=mode, skip=skip, offset=int(off[i]),
+                        quad=None if np.isnan(quads[i]) else float(quads[i]),
+                        ioc=float(iocs[i]),
+                        plain=seq,
+                        text=''.join(LAT[v] for v in seq),
+                        readable=True,
+                        quad_pass=True,
+                    ))
                 for i in np.nonzero(cand)[0]:
                     seq, text, info = _detect_plain_row(plain[i], seps, page0, quads[i])
                     if not info.get('near_miss'):
@@ -452,12 +487,19 @@ def scan_near_misses(cipher, seps, key, modes=None, skips=None, stride=1,
                              page=page0)
         rescored.append({**rec, **full, 'hint_kind': (full.get('near_miss_info') or {}).get('hint_kind')})
     hits = rescored
+    readable_rescored = []
+    for rec in readable_hits:
+        full = score_decrypt(cipher, seps, key, rec['offset'], rec['mode'], rec['skip'],
+                             page=page0)
+        readable_rescored.append({**rec, **full})
+    readable_hits = readable_rescored
     elapsed = time.perf_counter() - t0
     return dict(
         **totals,
         variants=variants,
         hits=hits,
         hits_kept=len(hits),
+        readable_hits=readable_hits,
         top=0 if keep_all else keep_n,
         seconds=elapsed,
     )
@@ -480,16 +522,50 @@ def _numpy_decrypt(cipher, key, offset, mode, skip):
     return plain
 
 
+def _variant_id(mode, skip) -> str:
+    return f"{mode}|{'none' if skip is None else skip}"
+
+
+def _score_null_batch(plains, seps, page0, model):
+    """Count readable / quad_pass / near-miss flags on a batch of null decrypts."""
+    counts = empty_counts()
+    if plains is None or len(plains) == 0:
+        return counts
+    plains = np.asarray(plains, dtype=np.int16)
+    quads = _quad_scores(plains)
+    iocs = _ioc_scores(plains)
+    n = plains.shape[1]
+    like = _english_like_mask(iocs, n, model)
+    garbled = np.isnan(quads) | (quads < GARBLED_QUAD)
+    quad_pass = _quad_pass_mask(quads)
+    readable = _readable_mask(quads, like, n)
+    period_hit = _periodic_candidate_mask(plains, iocs, like, model)
+    cand = garbled & (like | period_hit)
+    counts['n'] = int(len(plains))
+    counts['quad_pass'] = int(quad_pass.sum())
+    counts['readable'] = int(readable.sum())
+    for i in np.nonzero(cand)[0]:
+        quad = None if np.isnan(quads[i]) else float(quads[i])
+        _seq, _text, info = _detect_plain_row(plains[i], seps, page0, quad)
+        if not info.get('near_miss'):
+            continue
+        counts['near_miss'] += 1
+        counts[hint_bucket(info.get('hint_kind'))] += 1
+    return counts
+
+
 def estimate_null_near_misses(cipher, keys, modes=None, skips=None, stride=1,
                               max_offsets=None, n_nulls=4096, seed=3301, page=None,
                               seps=None, min_null_hits=20, nulls_max=262144,
                               batch=4096):
-    """Adaptive shuffled-ciphertext null sample for one page.
+    """Adaptive shuffled-ciphertext null sample, one sample per (mode, skip) variant.
 
-    ``n_nulls`` is the starting sample. Sampling continues in seeded batches
-    until the near-miss hit count reaches ``min_null_hits`` or the sample
-    reaches ``nulls_max``. ``min_null_hits=0`` keeps a fixed sample of
-    ``n_nulls``. Returns flag counts plus ``cap_reached``.
+    ``n_nulls`` is the starting sample for each variant. Sampling continues in
+    seeded batches until that variant's near-miss hit count reaches
+    ``min_null_hits`` or the sample reaches ``nulls_max``. ``min_null_hits=0``
+    keeps a fixed sample of ``n_nulls``. Shuffle batches are shared across
+    variants that are still sampling. Returns aggregated counts plus a
+    ``variants`` map. Top-level ``n`` is the sum of the per-variant sample sizes.
     """
     n_nulls = int(n_nulls or 0)
     min_null_hits = max(0, int(min_null_hits or 0))
@@ -497,7 +573,7 @@ def estimate_null_near_misses(cipher, keys, modes=None, skips=None, stride=1,
     batch = max(1, int(batch or 1))
     counts = empty_counts()
     counts.update(cap_reached=False, min_null_hits=min_null_hits, nulls_max=nulls_max,
-                  start_nulls=n_nulls)
+                  start_nulls=n_nulls, variants={}, per_variant=True)
     if n_nulls <= 0:
         return counts
     modes = parse_modes(modes)
@@ -510,45 +586,77 @@ def estimate_null_near_misses(cipher, keys, modes=None, skips=None, stride=1,
         return counts
     page0 = None if not page else (page[0] if isinstance(page, (list, tuple)) else page)
     seps = seps if seps is not None else [''] * len(c0)
-    grids = []
+    model = _model_for('gp29')
+    states = []
     for skip in skips:
         active_len = int(_active_mask(c0, skip).sum())
+        grids = []
         for key in key_list:
             _windows_unused, offsets = _windows(key, active_len, stride, max_offsets)
             if len(offsets):
-                grids.append((skip, key, offsets))
-    if not grids:
+                grids.append((key, offsets))
+        if not grids:
+            continue
+        for mode in modes:
+            vc = empty_counts()
+            vc.update(cap_reached=False, min_null_hits=min_null_hits, nulls_max=nulls_max,
+                      start_nulls=n_nulls, mode=mode, skip=skip, done=False)
+            states.append(dict(mode=mode, skip=skip, grids=grids, counts=vc))
+    if not states:
         return counts
 
-    def draw_one():
-        shuffled = c0.copy()
-        rng.shuffle(shuffled)
-        skip, key, offsets = grids[int(rng.integers(0, len(grids)))]
-        mode = modes[int(rng.integers(0, len(modes)))]
-        offset = int(offsets[int(rng.integers(0, len(offsets)))])
-        plain = _numpy_decrypt(shuffled, key, offset, mode, skip)
-        quad = float(_quad_scores(plain[None, :])[0])
-        _seq, _text, info = _detect_plain_row(plain, seps, page0, quad)
-        counts['n'] += 1
-        if is_readable_quad(info.get('quad')):
-            counts['readable'] += 1
-        if info.get('near_miss'):
-            counts['near_miss'] += 1
-            counts[hint_bucket(info.get('hint_kind'))] += 1
+    def variant_done(vc):
+        if vc['n'] < n_nulls:
+            return False
+        if min_null_hits <= 0 or vc['near_miss'] >= min_null_hits:
+            return True
+        if vc['n'] >= nulls_max:
+            vc['cap_reached'] = True
+            return True
+        return False
 
-    target = n_nulls
-    while counts['n'] < target:
-        draw_one()
-        if counts['n'] < n_nulls:
-            continue
-        if min_null_hits <= 0 or counts['near_miss'] >= min_null_hits:
-            break
-        if counts['n'] >= nulls_max:
-            counts['cap_reached'] = True
-            break
-        target = min(nulls_max, counts['n'] + batch)
-    if min_null_hits > 0 and counts['near_miss'] < min_null_hits and counts['n'] >= nulls_max:
-        counts['cap_reached'] = True
+    while any(not variant_done(st['counts']) for st in states):
+        active = [st for st in states if not variant_done(st['counts'])]
+        # Draw one shared shuffle batch; each active variant decrypts it with
+        # its own mode and skip handling.
+        need = 0
+        for st in active:
+            vc = st['counts']
+            if vc['n'] < n_nulls:
+                need = max(need, min(batch, n_nulls - vc['n']))
+            else:
+                need = max(need, min(batch, nulls_max - vc['n']))
+        need = max(1, need)
+        order = np.argsort(rng.random((need, len(c0))), axis=1)
+        shuffled = c0[order]
+        for st in active:
+            vc = st['counts']
+            if vc['n'] < n_nulls:
+                take = min(need, n_nulls - vc['n'])
+            else:
+                take = min(need, nulls_max - vc['n'])
+            if take <= 0:
+                continue
+            plains = np.empty((take, len(c0)), dtype=np.int16)
+            grids = st['grids']
+            for i in range(take):
+                key, offsets = grids[int(rng.integers(0, len(grids)))]
+                offset = int(offsets[int(rng.integers(0, len(offsets)))])
+                plains[i] = _numpy_decrypt(shuffled[i], key, offset, st['mode'], st['skip'])
+            add_counts(vc, _score_null_batch(plains, seps, page0, model))
+        for st in states:
+            variant_done(st['counts'])
+
+    any_cap = False
+    for st in states:
+        vc = st['counts']
+        if min_null_hits > 0 and vc['near_miss'] < min_null_hits and vc['n'] >= nulls_max:
+            vc['cap_reached'] = True
+        vc['done'] = True
+        counts['variants'][_variant_id(st['mode'], st['skip'])] = vc
+        add_counts(counts, vc)
+        any_cap = any_cap or bool(vc.get('cap_reached'))
+    counts['cap_reached'] = any_cap
     return counts
 
 
@@ -568,7 +676,11 @@ def brute_near_miss_count(cipher, seps, key, modes=None, skips=None, stride=1,
             for offset in offsets:
                 full = score_decrypt(c, seps, key, int(offset), mode, skip, page=page0)
                 counts['n'] += 1
-                if is_readable_quad(full.get('quad')):
+                if full.get('quad_pass') or is_quad_pass(full.get('quad')):
+                    counts['quad_pass'] += 1
+                if full.get('readable') or is_readable(
+                        full.get('quad'), n=len(full.get('plain') or []),
+                        ioc=full.get('ioc'), alphabet='gp29'):
                     counts['readable'] += 1
                 if full.get('near_miss'):
                     counts['near_miss'] += 1
@@ -626,45 +738,59 @@ def sweep_pages(units, texts='all', modes=None, skips=None, stride=1, baseline=2
     for u in work:
         text_reports = by_page[u['label']]
         page_best = None
-        keys = [load_key(tr['text_id']) for tr in text_reports]
         page_seed = (int(seed) + 1000003 * (int(u['pages'][0]) if u.get('pages') else 0)) & 0xFFFFFFFF
-        null_counts = estimate_null_near_misses(
-            u['vals'], keys, modes=modes, skips=skips, stride=stride,
-            max_offsets=max_offsets, n_nulls=near_miss_nulls, seed=page_seed,
-            page=u['pages'], seps=u['seps'],
-            min_null_hits=near_miss_min_null_hits, nulls_max=near_miss_nulls_max,
-        )
+        page_null = None
         for tr in text_reports:
             best = tr['best']
             if best and (page_best is None or (best.get('quad') or -99) > (page_best.get('quad') or -99)):
                 page_best = {**best, 'text_id': tr['text_id'], 'z': tr['z'], 'percentile': tr['percentile']}
             scan = tr.get('near_miss_scan') or empty_counts()
             pair_counts = dict(n=scan.get('n', tr['n']), readable=scan.get('readable', 0),
+                               quad_pass=scan.get('quad_pass', 0),
                                near_miss=scan.get('near_miss', 0),
                                polyalphabetic=scan.get('polyalphabetic', 0),
                                other=scan.get('other', 0))
             add_counts(grand, pair_counts)
-            expectation = compare_counts(pair_counts, null_counts, n_tests=n_tests)
+            text_seed = (page_seed + 10007 * (sum(ord(ch) for ch in str(tr['text_id'])) % 9973)) & 0xFFFFFFFF
+            null_counts = estimate_null_near_misses(
+                u['vals'], [load_key(tr['text_id'])], modes=modes, skips=skips, stride=stride,
+                max_offsets=max_offsets, n_nulls=near_miss_nulls, seed=text_seed,
+                page=u['pages'], seps=u['seps'],
+                min_null_hits=near_miss_min_null_hits, nulls_max=near_miss_nulls_max,
+            )
+            if page_null is None:
+                page_null = null_counts
+            variant_exps = []
+            variant_rows = []
+            for var in scan.get('variants') or []:
+                vcounts = dict(n=var.get('n', 0), readable=var.get('readable', 0),
+                               quad_pass=var.get('quad_pass', 0),
+                               near_miss=var.get('near_miss', 0),
+                               polyalphabetic=var.get('polyalphabetic', 0),
+                               other=var.get('other', 0))
+                vnull = (null_counts.get('variants') or {}).get(
+                    _variant_id(var.get('mode'), var.get('skip')), empty_counts())
+                vexp = compare_counts(vcounts, vnull, n_tests=n_tests)
+                variant_exps.append(vexp)
+                variant_rows.append(dict(
+                    page=u['label'], text_id=tr['text_id'], mode=var.get('mode'),
+                    skip=var.get('skip'), **vcounts,
+                    expectation=vexp, null_n=vnull.get('n', 0),
+                ))
+            if variant_exps:
+                expectation = compare_summed_variants(variant_exps, n_tests=n_tests)
+            else:
+                expectation = compare_counts(pair_counts, null_counts, n_tests=n_tests)
             tr['near_miss_expectation'] = expectation
             tr['near_miss_null'] = null_counts
             report_rows.append(dict(
                 page=u['label'], text_id=tr['text_id'], mode='all', skip='all',
                 **pair_counts, expectation=expectation, null_n=null_counts.get('n', 0),
             ))
-            for var in scan.get('variants') or []:
-                vcounts = dict(n=var.get('n', 0), readable=var.get('readable', 0),
-                               near_miss=var.get('near_miss', 0),
-                               polyalphabetic=var.get('polyalphabetic', 0),
-                               other=var.get('other', 0))
-                report_rows.append(dict(
-                    page=u['label'], text_id=tr['text_id'], mode=var.get('mode'),
-                    skip=var.get('skip'), **vcounts,
-                    expectation=compare_counts(vcounts, null_counts, n_tests=n_tests),
-                    null_n=null_counts.get('n', 0),
-                ))
+            report_rows.extend(variant_rows)
         pages_out.append(dict(unit=u, texts=text_reports, best=page_best,
                               continue_key=bool(continue_key),
-                              near_miss_null=null_counts))
+                              near_miss_null=page_null or empty_counts()))
 
     elapsed = time.perf_counter() - t_all
     return dict(

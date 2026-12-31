@@ -15,7 +15,9 @@ sys.path.insert(0, HERE)
 
 from lpk.core import Stream, load_all
 from lpk.data import load_unit, select_pages
-from lpk.nearmiss import GARBLED_QUAD, is_readable_quad
+from lpk.nearmiss import (
+    GARBLED_QUAD, MIN_LEN, is_quad_pass, is_readable, is_readable_quad, short_quad_threshold,
+)
 from lpk.nearmiss_stats import (
     compare_counts, conditional_binomial_upper, empty_counts, expectation_row, tally_flags,
 )
@@ -74,7 +76,8 @@ for off in range(12):
     sc = score(Stream('num', rev, mod=29))
     flags.append(dict(near_miss=sc.get('near_miss'),
                       hint_kind=(sc.get('near_miss_info') or {}).get('hint_kind'),
-                      readable=sc.get('quad') is not None and sc['quad'] >= GARBLED_QUAD))
+                      readable=bool(sc.get('readable')),
+                      quad_pass=bool(sc.get('quad_pass'))))
 tallied = tally_flags(flags, n_outputs=12)
 check('(a) tally_flags counts every flagged row',
       tallied['near_miss'] == sum(1 for f in flags if f['near_miss']))
@@ -101,9 +104,18 @@ null = estimate_null_near_misses(
 null_rate = (null['near_miss'] / null['n']) if null['n'] else None
 check('(b) null sample size is the requested number of decrypts',
       null['n'] == 2500, f"n={null['n']}")
-check('(b) readable uses the detector threshold, not the near-miss flag',
-      is_readable_quad(-6.20) and is_readable_quad(-5.97)
-      and not is_readable_quad(-6.21) and not is_readable_quad(None))
+check('(b) quad_pass is the old quad-only gate',
+      is_quad_pass(-6.20) and is_quad_pass(-5.97)
+      and not is_quad_pass(-6.21) and not is_quad_pass(None)
+      and is_readable_quad(-6.20) and not is_readable_quad(-6.21))
+check('(b) readable needs English-like IoC once length allows',
+      is_readable(-5.97, n=66, ioc=1.78, alphabet='gp29')
+      and not is_readable(-5.97, n=66, ioc=1.04, alphabet='gp29')
+      and not is_readable(-6.21, n=66, ioc=1.78, alphabet='gp29'))
+check('(b) short texts use the length-aware quad threshold',
+      short_quad_threshold(30, 'gp29') > GARBLED_QUAD
+      and is_readable(short_quad_threshold(30, 'gp29'), n=30, alphabet='gp29')
+      and not is_readable(GARBLED_QUAD, n=30, alphabet='gp29'))
 p65, s65 = load_unit([65])
 k65 = load_key('kjv_genesis')
 scan65 = scan_near_misses(p65, s65, k65, modes=['sub', 'add', 'beaufort'],
@@ -114,12 +126,23 @@ from lpk.score import score as _score
 from lpk.runkey import decrypt_running_key as _dec
 plain65 = _dec(p65, k65, 69301, 'sub', None)
 sc65 = _score(_Stream('num', plain65, mod=29, seps=s65, tag='rune', page=65))
-check('(b) page 65 offset 69301 is readable by the shared quad rule',
-      is_readable_quad(sc65.get('quad')) and sc65.get('near_miss') is False
-      and sc65.get('quad') >= -6.20)
-check('(b) page 65 x kjv_genesis readable count is the shared-rule count',
-      scan65['readable'] == 48 and scan65['n'] == 848976,
-      f"readable={scan65['readable']} n={scan65['n']}")
+check('(b) page 65 offset 69301 is quad_pass but not readable',
+      is_quad_pass(sc65.get('quad')) and sc65.get('near_miss') is False
+      and sc65.get('quad') is not None and abs(sc65.get('quad') + 5.97) < 0.02
+      and sc65.get('ioc') is not None and abs(sc65.get('ioc') - 1.04) < 0.02
+      and sc65.get('readable') is False and sc65.get('quad_pass') is True,
+      f"quad={sc65.get('quad')} ioc={sc65.get('ioc')} readable={sc65.get('readable')}")
+check('(b) page 65 x kjv_genesis still scores every offset; readable is the shared rule',
+      scan65['n'] == 848976 and scan65['readable'] == len(scan65.get('readable_hits') or [])
+      and scan65['quad_pass'] >= scan65['readable'],
+      f"readable={scan65['readable']} quad_pass={scan65.get('quad_pass')} n={scan65['n']}")
+# Solved-page plaintext fixture. include_solved is used only inside this test.
+p4, s4 = load_unit([4], include_solved=True)
+sc4 = _score(_Stream('num', p4, mod=29, seps=s4, tag='rune', page=4))
+check('(b) solved page 4 plaintext is readable',
+      sc4.get('readable') is True and sc4.get('near_miss') is False
+      and sc4.get('quad_pass') is True,
+      f"quad={sc4.get('quad')} ioc={sc4.get('ioc')} readable={sc4.get('readable')}")
 check('(b) expected-count estimate is close to the empirical random rate',
       null_rate is not None and emp_rate > 0
       and abs(null_rate - emp_rate) < 0.01,
@@ -144,8 +167,8 @@ scan_p = scan_near_misses(cipher, [''] * len(plain), key, modes=['sub'], skips=[
 # The true decrypt is readable English, so it is not a near-miss.
 true_sc = score(Stream('num', plain, mod=29))
 check('(c) planted running-key plaintext is readable',
-      true_sc.get('quad') is not None and true_sc['quad'] >= GARBLED_QUAD
-      and true_sc.get('near_miss') is False)
+      true_sc.get('readable') is True and true_sc.get('near_miss') is False
+      and true_sc.get('quad') is not None and true_sc['quad'] >= GARBLED_QUAD)
 check('(c) planted sweep reports at least one readable decrypt',
       scan_p['readable'] >= 1, f"readable={scan_p['readable']}")
 
@@ -187,6 +210,13 @@ check('(c) constructed periodic near-miss sweep is labelled above chance',
 check('(c) report rows include observed, expected, ratio and p-value',
       result['near_miss_rows'] and 'expectation' in result['near_miss_rows'][0]
       and result['near_miss_rows'][0]['expectation']['near_miss'].get('null_n') == 4000)
+check('(c) the all-row expected count is the sum of the variant expected counts',
+      result['near_miss_rows'][0]['mode'] == 'all'
+      and abs(
+          (result['near_miss_rows'][0]['expectation']['near_miss'].get('expected') or 0)
+          - sum((r['expectation']['near_miss'].get('expected') or 0)
+                for r in result['near_miss_rows'] if r.get('mode') != 'all')
+      ) < 1e-9)
 td.cleanup()
 
 # readable planted case through sweep_pages as well
@@ -198,9 +228,8 @@ planted = sweep_pages(
 )
 best = planted['pages'][0]['texts'][0]['best']
 check('(c) sweep_pages recovers a readable planted decrypt',
-      best and best.get('quad') is not None and best['quad'] >= GARBLED_QUAD
-      and best.get('offset') == offset,
-      f"best={None if not best else {k: best.get(k) for k in ('offset', 'quad', 'near_miss')}}")
+      best and best.get('readable') is True and best.get('offset') == offset,
+      f"best={None if not best else {k: best.get(k) for k in ('offset', 'quad', 'near_miss', 'readable')}}")
 
 # Adaptive null sampling: keep going until the minimum hit count, deterministically.
 low_cipher = list(load_key('lp_solved'))[:180]
@@ -218,6 +247,19 @@ a2 = estimate_null_near_misses(
 check('(b) adaptive null sampling is deterministic for a fixed seed',
       a1['n'] == a2['n'] and a1['near_miss'] == a2['near_miss'] and a1['n'] >= 64,
       f"a1={a1} a2={a2}")
+check('(b) one-variant null sample is stored under that mode/skip',
+      (a1.get('variants') or {}).get('sub|none', {}).get('n') == a1['n'])
+# Two variants must not share one null rate.
+two = estimate_null_near_misses(
+    low_cipher, [low_key], modes=['sub'], skips=['none', 'f'],
+    n_nulls=64, seed=3301, page=[37], seps=[''] * len(low_cipher),
+    min_null_hits=0, nulls_max=64, batch=32,
+)
+v_none = (two.get('variants') or {}).get('sub|none') or {}
+v_f = (two.get('variants') or {}).get('sub|0') or {}
+check('(b) each (mode, skip) variant gets its own null sample',
+      v_none.get('n') == 64 and v_f.get('n') == 64 and two.get('n') == 128,
+      f"none={v_none} f={v_f} total={two.get('n')}")
 check('(b) adaptive null sampling stops at the minimum hit count or the cap',
       (a1['near_miss'] >= 8 and not a1['cap_reached'] and a1['n'] >= 64)
       or (a1['cap_reached'] and a1['n'] == 20000),

@@ -180,6 +180,8 @@ def _attach_full(row: dict, seps=None) -> dict:
     out['ioc'] = sc.get('ioc')
     out['near_miss'] = bool(sc.get('near_miss'))
     out['near_miss_info'] = sc.get('near_miss_info')
+    out['readable'] = bool(sc.get('readable'))
+    out['quad_pass'] = bool(sc.get('quad_pass'))
     out['indices'] = list(row['plain'])
     return out
 
@@ -476,7 +478,8 @@ def format_result_row(row: dict, page_label: str, rank: int) -> str:
         nm = '  ' + tag(sc)
     lines.append(
         f"page {page_label}  rank {rank}  fitness={ftxt}  quad={qtxt}  "
-        f"ioc={sc.get('ioc')}  words={sc.get('words')}  cribs={sc.get('cribs')}{nm}"
+        f"ioc={sc.get('ioc')}  words={sc.get('words')}  cribs={sc.get('cribs')}  "
+        f"readable={bool(row.get('readable'))}  quad_pass={bool(row.get('quad_pass'))}{nm}"
     )
     lines.append(f"  key: {row.get('key_text')}")
     lines.append(f"  indices: {' '.join(map(str, row.get('indices') or row.get('plain') or []))}")
