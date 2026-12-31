@@ -224,6 +224,66 @@ Composer plausibility: a good candidate is a method a composer or puzzle maker c
 a solver could reasonably find from clues. A long stack of arbitrary steps that only works with one odd setting is worth less
 than a short rule, even if its score is higher.
 
+## Per-loop skip multi-key stack
+
+A stack applies keyed loops in sequence: key 1 turns the page into out1, key 2 turns out1 into out2, and so on.
+Each loop has its own mode (`sub` = c−k, `add` = c+k, `beaufort` = k−c, all mod 29), its own rotation offset, and its own key.
+Keys may repeat, for example a self-stack of `SHEDOUROWN` twice.
+
+Skip rule: one rune value `r` (any of the 29). Whenever a loop's **own input** rune equals `r`, that rune is copied unchanged
+and that loop's key does not advance. The test is fresh on each loop, so a skipping stack cannot be collapsed into one key.
+Policies: `none`, `every` (every loop), `first` (loop 1 only), `last` (last loop only).
+
+Optional transform before loop 1: `atbash` (28−x) or `caesar` shift `s`. `--new-index0` sets `r` to the rune that maps to
+index 0 after that transform (0 with no transform, 28 after Atbash, (−s) mod 29 after Caesar `s`). Skip still compares each
+loop's input to that `r`.
+
+Public Python API (from `lpknife/`):
+
+```python
+from lpk.stack import per_loop_skip_stack, rank_per_loop_skip_stack
+
+result = per_loop_skip_stack(
+    runes, keys, modes='sub', offsets=0, skip_rune=0, policy='every',
+    transform='none', caesar=0, new_index0=False, seps=None,
+)
+# result['final'], result['stages'], result['iocs'] (IoC ×29 of every stage),
+# result['quad'], result['score'] (full LPKnife score, including NEAR-MISS)
+
+ranked = rank_per_loop_skip_stack(
+    runes, keys, modes='sub', offsets=0, policy='every', transform='none',
+    caesar=0, new_index0=False, skip_runes=None, trials=1000, seed=3301, page=None, seps=None,
+)
+# ranked['stat'] is max quad over r; ranked['z'] and ranked['percentile'] compare that
+# statistic with random keys of the same lengths, modes, policy and transform.
+```
+
+Chain step (Workbench palette, group **key**):
+
+```bash
+python3 lpknife.py run --pages 37 --step "stack:keys=SHEDOUROWN+SHEDOUROWN;modes=sub+add;offsets=0+3;policy=every;r=0..28" --near-miss
+```
+
+Join loop values with `+`. A comma still sweeps, so `keys=FIND,DIVINITY` tries two separate one-key stacks.
+The step returns the final runes, so `--rank`, the usual scorers and the NEAR-MISS flag apply.
+
+Dedicated sweep with intermediate IoC, full raw text, and a random-key baseline:
+
+```bash
+python3 lpknife.py stack --pages 65 --keys SHEDOUROWN+SHEDOUROWN --modes sub+add --offsets 0+3 --policy every --r 0 --baseline 200 --seed 3301
+python3 lpknife.py stack --pages 65,71 --keys DIVINITY+FIND --modes sub+sub --policy every --r all --baseline 1000 --seed 3301 --rank z
+```
+
+`--r all` prints every skip rune in full. `--baseline N` (default 1000) draws N random stacks matched in key lengths, modes,
+skip policy and first transform; each random stack is scored with the same max-over-r rule as the real keys. Ranking uses
+the per-page z-score or percentile, because short pages have a wider random spread. `--seed` makes the baseline reproducible.
+The solved-page guard still applies: masters 1–15, 72 and 73 are excluded unless `--include-solved` is passed.
+Chance baselines are information only. Nothing is dropped.
+
+```bash
+python3 stack_synth_test.py    # must end with: SYNTHETIC PASS
+```
+
 ## Adding your own step
 
 Drop a .py file in plugins/ (see plugins/example_plugin.py):

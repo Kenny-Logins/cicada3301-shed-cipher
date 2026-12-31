@@ -184,12 +184,19 @@ def main(argv=None):
     sub.add_parser('selftest', help='validate on solved pages')
     p = sub.add_parser('replay', help='recompute a logged result'); p.add_argument('rundir'); p.add_argument('id', type=int)
     p.add_argument('--include-solved', action='store_true', help='allow replaying a result on already-solved pages')
+    from .stack_cli import add_stack_parser
+    add_stack_parser(sub)
     a = ap.parse_args(argv)
     try:
         if a.cmd == 'list':
             listing(a.what, a.name, a.include_solved)
         elif a.cmd == 'log':
             handle_log(a)
+        elif a.cmd == 'stack':
+            from .stack_cli import handle_stack
+            rc = handle_stack(a)
+            if rc:
+                sys.exit(rc)
         elif a.cmd == 'ui':
             handle_ui(a)
         elif a.cmd == 'wizard':
