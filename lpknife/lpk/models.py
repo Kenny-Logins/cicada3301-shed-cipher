@@ -16,6 +16,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from .core import Stream, compile_steps, execute, load_all
 from .data import LAT2IDX, SOLVED, key_to_indices, load_unit, find_file
+from .engine import execute_and_score
 from .nearmiss import _SOLVED_PLAINTEXT
 from .stack import apply_loop, parse_mode
 from .steps_key import keystream
@@ -297,13 +298,12 @@ def stack_encrypt(plain: Sequence[int], keys, modes='sub', offsets=0, skip_rune=
 def apply_chain_encrypt(plain: Sequence[int], steps: Sequence, seps=None) -> List[int]:
     """Apply an LPKnife chain to plaintext and return rune indices."""
     load_all()
-    compiled = compile_steps(steps)
-    start = Stream('num', list(plain), mod=29, seps=seps)
     errors = {}
-    outs = list(execute(compiled, start, errors=errors))
-    if not outs:
+    unit = dict(pages=[], label='plain', vals=list(plain), seps=seps)
+    scored = execute_and_score([unit], steps, errors=errors)
+    if not scored['rows']:
         raise ValueError(f'chain produced no output: {errors}')
-    stream = outs[0][1]
+    stream = scored['rows'][0]['stream']
     if stream.kind != 'num':
         raise ValueError(f'chain model needs rune output, got {stream.kind}')
     data = [int(v) % MOD for v in stream.data]

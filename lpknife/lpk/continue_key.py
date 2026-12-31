@@ -16,8 +16,9 @@ from __future__ import annotations
 
 from typing import List, Sequence
 
-from .core import Stream, compile_steps, execute, load_all
+from .core import Stream, load_all
 from .data import load_unit
+from .engine import execute_and_score
 from .runkey import decrypt_running_key, encrypt_running_key
 from .score import score
 from .stack import (
@@ -152,12 +153,12 @@ def continue_chain(units, steps, errors=None):
     """Run a length-preserving chain on the joined pages, then split by page."""
     load_all()
     joined, spans = join_units(units)
-    start = Stream('num', joined['vals'], mod=29, seps=joined['seps'], tag='rune',
-                   page=joined['pages'][0] if joined['pages'] else None)
-    compiled = compile_steps(steps)
+    errors = errors if errors is not None else {}
+    scored = execute_and_score([joined], steps, errors=errors)
     results = []
-    for step_dicts, out in execute(compiled, start, errors):
-        rec = dict(steps=step_dicts, joined=out, pages=[], split_ok=False)
+    for row in scored['rows']:
+        out = row['stream']
+        rec = dict(steps=row['steps'], joined=out, pages=[], split_ok=False)
         if out.kind == 'num' and len(out.data) == len(joined['vals']):
             rec['split_ok'] = True
             for part in split_by_spans(out.data, spans):
@@ -169,7 +170,7 @@ def continue_chain(units, steps, errors=None):
                     page=u['label'], pages=u['pages'], data=part['data'],
                     text=sc.get('text'), score=sc, start=part['start'], end=part['end'],
                 ))
-        rec['joined_score'] = score(out)
+        rec['joined_score'] = row['scores']
         results.append(rec)
     return dict(joined=joined, spans=spans, results=results)
 
