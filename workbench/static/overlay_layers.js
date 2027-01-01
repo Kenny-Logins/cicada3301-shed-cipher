@@ -131,9 +131,11 @@ function ovApplyLayerLook(img, layer) {
     if (legacyInk) {
       p[i] = tintRgb[0]; p[i + 1] = tintRgb[1]; p[i + 2] = tintRgb[2];
     } else if (layer.colorMode === 'recolor') {
-      const kind = layer.removeBg
-        ? ovClassifyInk(r, gv, b, threshold, softness)
-        : ((ovIsRedInk(r, gv, b) || (ovRedness(r, gv, b) >= 22 && r >= 70)) ? 'red' : 'black');
+      let kind;
+      if (layer.removeBg) kind = ovClassifyInk(r, gv, b, threshold, softness);
+      else if (ovIsRedInk(r, gv, b) || (ovRedness(r, gv, b) >= 22 && r >= 70)) kind = 'red';
+      else if (ovLuminance(r, gv, b) >= threshold) kind = 'paper';
+      else kind = 'black';
       if (kind === 'red') { p[i] = red[0]; p[i + 1] = red[1]; p[i + 2] = red[2]; }
       else if (kind !== 'paper') { p[i] = black[0]; p[i + 1] = black[1]; p[i + 2] = black[2]; }
     }

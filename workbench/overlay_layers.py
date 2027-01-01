@@ -139,14 +139,16 @@ def apply_pixel(r, g, b, a, layer):
 
     out_r, out_g, out_b = r, g, b
     if color_mode == 'recolor':
-        kind = classify_ink(r, g, b, threshold, softness) if remove_bg else (
-            'red' if is_red_ink(r, g, b) else 'black'
-        )
-        if kind == 'paper' and not remove_bg:
+        if remove_bg:
+            kind = classify_ink(r, g, b, threshold, softness)
+        elif is_red_ink(r, g, b) or (redness(r, g, b) >= 22 and r >= 70):
+            kind = 'red'
+        elif luminance(r, g, b) >= _num(threshold, DEFAULT_BG_THRESHOLD):
+            kind = 'paper'
+        else:
             kind = 'black'
         target = hex_rgb(layer.get('redInk' if kind == 'red' else 'blackInk'), (0, 0, 0))
-        # Keep a little of the original shading so anti-aliased edges stay smooth
-        # when colours are original; recoloured ink uses the assigned colour.
+        # Recolour ink only. Paper stays the original colour unless it was removed.
         if kind != 'paper':
             out_r, out_g, out_b = target
 
@@ -208,7 +210,11 @@ def apply_layer_look(image, layer):
         ink_alpha = np.ones_like(lum, dtype=np.float32)
 
     if color_mode == 'recolor':
-        paper = ink_alpha <= 0.02 if remove_bg else np.zeros_like(lum, dtype=bool)
+        if remove_bg:
+            paper = ink_alpha <= 0.02
+        else:
+            thr = float(_clamp(_num(threshold, DEFAULT_BG_THRESHOLD), 1.0, 255.0))
+            paper = (lum >= thr) & ~red_mask
         use_red = red_mask & ~paper
         use_black = ~red_mask & ~paper
         arr[:, :, 0][use_black] = black[0]

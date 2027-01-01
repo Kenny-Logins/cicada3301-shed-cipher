@@ -77,6 +77,17 @@ class OverlayLookTest(unittest.TestCase):
         self.assertEqual(red[:3], (0x7d, 0xce, 0xa0))
         self.assertGreater(red[3], 240)
 
+    def test_recolor_without_paper_removal_leaves_paper_alone(self):
+        layer = {
+            'removeBg': False, 'colorMode': 'recolor',
+            'blackInk': '#196f3d', 'redInk': '#7dcea0',
+            'bgThreshold': 188, 'bgSoftness': 36,
+        }
+        paper = apply_pixel(250, 250, 250, 255, layer)
+        black = apply_pixel(8, 8, 8, 255, layer)
+        self.assertEqual(paper, (250, 250, 250, 255))
+        self.assertEqual(black[:3], (0x19, 0x6f, 0x3d))
+
     def test_original_colors_keep_rgb_after_paper_removal(self):
         layer = {'removeBg': True, 'colorMode': 'original', 'bgThreshold': 188, 'bgSoftness': 36}
         black = apply_pixel(12, 11, 10, 255, layer)
