@@ -491,7 +491,16 @@ const OV_TINT_MODES = ['none', 'ink', 'multiply'];
 const OV_TINT_PALETTE = ['#c0392b', '#2471a3', '#1e8449', '#d68910', '#7d3c98', '#148f77', '#c0396b', '#1a5276'];
 
 function ovLayer(image, extra = {}) {
-  return { image, visible: true, opacity: 1, rotation: 0, flipH: false, flipV: false, scale: 1, dx: 0, dy: 0, blend: 'normal', tint: '', tintMode: 'none', label: '', ...extra };
+  const pal = (typeof ovPalette === 'function') ? ovPalette(0) : { black: '#1b4f72', red: '#5dade2' };
+  return {
+    image, visible: true, locked: false, opacity: 1, rotation: 0, flipH: false, flipV: false,
+    scale: 1, scaleX: 1, scaleY: 1, nonUniform: false, dx: 0, dy: 0, blend: 'normal',
+    tint: '', tintMode: 'none', label: '',
+    removeBg: true, bgThreshold: (typeof OV_BG_THRESHOLD === 'number' ? OV_BG_THRESHOLD : 188),
+    bgSoftness: (typeof OV_BG_SOFTNESS === 'number' ? OV_BG_SOFTNESS : 36),
+    colorMode: 'recolor', blackInk: pal.black, redInk: pal.red,
+    ...extra,
+  };
 }
 
 function ovEmptyFigure() {
@@ -507,15 +516,21 @@ const OV_BUILTIN = [
     builtin: true,
     note: 'image 49 (master 48) fixed; image 66 (master 65) shifted dx=-762, dy=+564, same scale, no rotation.',
     layers: [
-      ovLayer(49, { opacity: 1 }),
-      ovLayer(66, { opacity: 0.6, dx: -762, dy: 564, blend: 'multiply' }),
+      ovLayer(49, { opacity: 1, removeBg: false, colorMode: 'original' }),
+      ovLayer(66, { opacity: 0.6, dx: -762, dy: 564, blend: 'multiply', removeBg: false, colorMode: 'original' }),
     ],
   },
 ];
 
 const ov = {
   images: null,
-  layers: [ovLayer(49, { opacity: 1 }), ovLayer(66, { opacity: 0.6, dx: -762, dy: 564, blend: 'multiply' })],
+  layers: [
+    ovLayer(49, { opacity: 1, colorMode: 'original', blackInk: '#1a1a1a', redInk: '#c0392b' }),
+    ovLayer(66, {
+      opacity: 0.85, dx: -762, dy: 564, blend: 'normal',
+      colorMode: 'recolor', blackInk: '#196f3d', redInk: '#7dcea0',
+    }),
+  ],
   selected: 1,
   zoom: 0.2,
   panX: 0,
@@ -529,6 +544,7 @@ const ov = {
   canvas: null,
   figure: ovEmptyFigure(),
   tintCache: {},
+  handle: null,
 };
 
 function ovLoadPresets() {
@@ -607,19 +623,38 @@ function ovSanitizeLayer(l) {
   const tint = ovHex(l.tint, '');
   let tintMode = OV_TINT_MODES.includes(l.tintMode) ? l.tintMode : 'none';
   if (tintMode !== 'none' && !tint) tintMode = 'none';
+  const scale = Math.max(0.01, ovNum(l.scale, 1));
+  const hasXY = l.scaleX != null || l.scaleY != null;
+  const nonUniform = l.nonUniform != null ? !!l.nonUniform : (hasXY && Math.abs(ovNum(l.scaleX, scale) - ovNum(l.scaleY, scale)) > 1e-9);
+  const scaleX = nonUniform ? Math.max(0.01, ovNum(l.scaleX, scale)) : scale;
+  const scaleY = nonUniform ? Math.max(0.01, ovNum(l.scaleY, scale)) : scale;
+  const pal = (typeof ovPalette === 'function') ? ovPalette(0) : { black: '#1b4f72', red: '#5dade2' };
+  const colorMode = (l.colorMode === 'recolor' || l.colorMode === 'original') ? l.colorMode : 'original';
+  const dx = l.dx != null ? ovNum(l.dx, 0) : ovNum(l.x, 0);
+  const dy = l.dy != null ? ovNum(l.dy, 0) : ovNum(l.y, 0);
   return {
     image: Math.min(74, Math.max(0, Math.round(ovNum(l.image, 0)))),
     visible: l.visible !== false,
+    locked: !!l.locked,
     opacity: Math.min(1, Math.max(0, ovNum(l.opacity, 1))),
     rotation: ovNum(l.rotation, 0),
     flipH: !!l.flipH,
     flipV: !!l.flipV,
-    scale: Math.max(0.01, ovNum(l.scale, 1)),
-    dx: ovNum(l.dx, 0),
-    dy: ovNum(l.dy, 0),
+    scale,
+    scaleX,
+    scaleY,
+    nonUniform,
+    dx,
+    dy,
     blend,
     tint,
     tintMode,
+    removeBg: l.removeBg == null ? false : !!l.removeBg,
+    bgThreshold: Math.min(255, Math.max(1, ovNum(l.bgThreshold, typeof OV_BG_THRESHOLD === 'number' ? OV_BG_THRESHOLD : 188))),
+    bgSoftness: Math.min(120, Math.max(1, ovNum(l.bgSoftness, typeof OV_BG_SOFTNESS === 'number' ? OV_BG_SOFTNESS : 36))),
+    colorMode,
+    blackInk: ovHex(l.blackInk, colorMode === 'recolor' ? pal.black : ''),
+    redInk: ovHex(l.redInk, colorMode === 'recolor' ? pal.red : ''),
     label: String(l.label || '').slice(0, 80),
   };
 }
@@ -646,8 +681,8 @@ function ovGetImage(i) {
 // source pixel -> world (base) pixel
 function ovToWorld(l, sx, sy) {
   const cx = IMG_W / 2, cy = IMG_H / 2;
-  let x = (sx - cx) * (l.flipH ? -1 : 1) * l.scale;
-  let y = (sy - cy) * (l.flipV ? -1 : 1) * l.scale;
+  let x = (sx - cx) * (l.flipH ? -1 : 1) * ovScaleX(l);
+  let y = (sy - cy) * (l.flipV ? -1 : 1) * ovScaleY(l);
   const a = l.rotation * Math.PI / 180;
   const rx = x * Math.cos(a) - y * Math.sin(a);
   const ry = x * Math.sin(a) + y * Math.cos(a);
@@ -660,8 +695,8 @@ function ovToSource(l, wx, wy) {
   const a = -l.rotation * Math.PI / 180;
   let rx = x * Math.cos(a) - y * Math.sin(a);
   let ry = x * Math.sin(a) + y * Math.cos(a);
-  rx = rx / l.scale * (l.flipH ? -1 : 1);
-  ry = ry / l.scale * (l.flipV ? -1 : 1);
+  rx = rx / ovScaleX(l) * (l.flipH ? -1 : 1);
+  ry = ry / ovScaleY(l) * (l.flipV ? -1 : 1);
   return [rx + cx, ry + cy];
 }
 function ovCanvasToWorld(sx, sy) { return [(sx - ov.panX) / ov.zoom, (sy - ov.panY) / ov.zoom]; }
@@ -698,8 +733,12 @@ function ovDraw() {
   }
   const g = c.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.fillStyle = ov.background === 'black' ? '#000' : (ov.background === 'gray' ? '#808080' : '#fff');
-  g.fillRect(0, 0, w, h);
+  const paperGone = ov.layers.some(l => l.visible && l.removeBg);
+  if (paperGone && ov.background === 'white') ovFillChecker(g, w, h);
+  else {
+    g.fillStyle = ov.background === 'black' ? '#000' : (ov.background === 'gray' ? '#808080' : '#fff');
+    g.fillRect(0, 0, w, h);
+  }
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = 'high';
 
@@ -713,7 +752,7 @@ function ovDraw() {
     g.scale(ov.zoom, ov.zoom);
     g.translate(cx + l.dx, cy + l.dy);
     g.rotate(l.rotation * Math.PI / 180);
-    g.scale((l.flipH ? -1 : 1) * l.scale, (l.flipV ? -1 : 1) * l.scale);
+    g.scale((l.flipH ? -1 : 1) * ovScaleX(l), (l.flipV ? -1 : 1) * ovScaleY(l));
     g.translate(-cx, -cy);
     g.globalAlpha = l.opacity;
     g.globalCompositeOperation = (OV_BLENDS.find(b => b[0] === l.blend) || OV_BLENDS[0])[1];
@@ -723,26 +762,86 @@ function ovDraw() {
       g.drawImage(src, 0, 0, sw, sh, 0, 0, IMG_W, IMG_H);
     }
     g.restore();
-    if (idx === ov.selected && l.visible) {
-      g.save();
-      g.translate(ov.panX, ov.panY);
-      g.scale(ov.zoom, ov.zoom);
-      g.strokeStyle = '#2ecc71';
-      g.lineWidth = 2 / ov.zoom;
-      g.setLineDash([12 / ov.zoom, 8 / ov.zoom]);
-      g.beginPath();
-      [[0, 0], [IMG_W, 0], [IMG_W, IMG_H], [0, IMG_H]].forEach(([x, y], k) => {
-        const [wx, wy] = ovToWorld(l, x, y);
-        if (k === 0) g.moveTo(wx, wy); else g.lineTo(wx, wy);
-      });
-      g.closePath();
-      g.stroke();
-      g.restore();
-    }
+    if (idx === ov.selected && l.visible) ovDrawLayerHandles(g, l);
   });
   ovUpdateCursorReadout();
   const zi = $('#ov-zoom-label');
   if (zi) zi.textContent = `${Math.round(ov.zoom * 1000) / 10}%`;
+}
+
+function ovFillChecker(g, w, h) {
+  const size = 12;
+  for (let y = 0; y < h; y += size) {
+    for (let x = 0; x < w; x += size) {
+      g.fillStyle = ((x / size + y / size) & 1) ? '#d0d0d0' : '#f4f4f4';
+      g.fillRect(x, y, size, size);
+    }
+  }
+}
+
+function ovHandlePoints(l) {
+  const corners = [[0, 0], [IMG_W, 0], [IMG_W, IMG_H], [0, IMG_H]];
+  const mids = [[IMG_W / 2, 0], [IMG_W, IMG_H / 2], [IMG_W / 2, IMG_H], [0, IMG_H / 2]];
+  const toScreen = (sx, sy) => {
+    const [wx, wy] = ovToWorld(l, sx, sy);
+    return [wx * ov.zoom + ov.panX, wy * ov.zoom + ov.panY];
+  };
+  const handles = [];
+  corners.forEach((p, i) => handles.push({ id: 'c' + i, kind: 'scale', ...{ x: toScreen(p[0], p[1])[0], y: toScreen(p[0], p[1])[1] } }));
+  if (l.nonUniform) {
+    mids.forEach((p, i) => handles.push({ id: 'e' + i, kind: i % 2 === 0 ? 'scaleY' : 'scaleX', x: toScreen(p[0], p[1])[0], y: toScreen(p[0], p[1])[1] }));
+  }
+  const top = toScreen(IMG_W / 2, 0);
+  const centre = toScreen(IMG_W / 2, IMG_H / 2);
+  const vx = top[0] - centre[0], vy = top[1] - centre[1];
+  const len = Math.hypot(vx, vy) || 1;
+  handles.push({ id: 'rot', kind: 'rotate', x: top[0] + vx / len * 28, y: top[1] + vy / len * 28, tx: top[0], ty: top[1] });
+  return handles;
+}
+
+function ovDrawLayerHandles(g, l) {
+  g.save();
+  g.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
+  g.strokeStyle = l.locked ? '#95a5a6' : '#2ecc71';
+  g.lineWidth = 2;
+  g.setLineDash([8, 6]);
+  g.beginPath();
+  [[0, 0], [IMG_W, 0], [IMG_W, IMG_H], [0, IMG_H]].forEach(([x, y], k) => {
+    const [wx, wy] = ovToWorld(l, x, y);
+    const sx = wx * ov.zoom + ov.panX, sy = wy * ov.zoom + ov.panY;
+    if (k === 0) g.moveTo(sx, sy); else g.lineTo(sx, sy);
+  });
+  g.closePath();
+  g.stroke();
+  g.setLineDash([]);
+  if (!l.locked) {
+    const handles = ovHandlePoints(l);
+    const rot = handles.find(h => h.id === 'rot');
+    if (rot) {
+      g.beginPath();
+      g.moveTo(rot.tx, rot.ty);
+      g.lineTo(rot.x, rot.y);
+      g.stroke();
+    }
+    for (const h of handles) {
+      g.beginPath();
+      if (h.kind === 'rotate') g.arc(h.x, h.y, 7, 0, Math.PI * 2);
+      else g.rect(h.x - 5, h.y - 5, 10, 10);
+      g.fillStyle = '#ffffff';
+      g.fill();
+      g.stroke();
+    }
+  }
+  g.restore();
+}
+
+function ovHitHandle(sx, sy) {
+  const l = ov.layers[ov.selected];
+  if (!l || !l.visible || l.locked) return null;
+  for (const h of ovHandlePoints(l)) {
+    if (Math.hypot(sx - h.x, sy - h.y) <= 10) return h;
+  }
+  return null;
 }
 
 function ovUpdateCursorReadout() {
@@ -778,7 +877,7 @@ async function renderOverlayTab() {
   view.innerHTML = `
     <div class="panel">
       <div class="panel-head">
-        <h2>Page Overlay <span class="pill">layers · rotate · flip · mirror · blend</span></h2>
+        <h2>Page Overlay <span class="pill">layers · paper off · ink colours · transform handles</span></h2>
         <div class="row">
           <button class="sm" id="ov-fit">Fit</button>
           <button class="sm" id="ov-zoom-in">Zoom +</button>
@@ -791,7 +890,7 @@ async function renderOverlayTab() {
         </div>
       </div>
       ${noImages ? '<p class="step-doc">No page images found. Set LPKNIFE_IMAGES to the folder with 00.jpg–74.jpg.</p>' : ''}
-      <p class="step-doc">Drag the selected layer to move it (hold Shift and drag, or drag with the right/middle button, to pan the view). Mouse wheel zooms at the cursor. Arrow keys nudge the selected layer by 1 px (Shift: 10 px). Offsets, cursor positions and nudges are in full-resolution source pixels (2400×3600). Rotation turns a layer about its centre; with no rotation, flip or scaling, a source pixel (x, y) lands at (x + dx, y + dy).</p>
+      <p class="step-doc">Drag the selected layer to move it (hold Shift and drag, or drag with the right/middle button, to pan the view). Corner handles scale; the round handle above the page rotates. Mouse wheel zooms at the cursor. Arrow keys nudge the selected layer by 1 px (Shift: 10 px). Offsets, cursor positions and nudges are in full-resolution source pixels (2400×3600). Rotation turns a layer about its centre; with no rotation, flip or scaling, a source pixel (x, y) lands at (x + dx, y + dy). Remove paper makes the page background clear so opacity only affects the ink. Lock a layer to keep its transform still.</p>
       <div class="ov-layout">
         <div class="ov-canvas-wrap">
           <canvas id="ov-canvas" tabindex="0"></canvas>
@@ -831,7 +930,10 @@ async function renderOverlayTab() {
   $('#ov-bg').onchange = (e) => { ov.background = e.target.value; ovSaveCurrent(); ovDraw(); };
   $('#ov-add-layer').onclick = () => {
     const last = ov.layers[ov.layers.length - 1];
-    ov.layers.push(ovLayer(last ? last.image : 49, { opacity: 0.5 }));
+    const pal = ovPalette(ov.layers.length);
+    ov.layers.push(ovLayer(last ? last.image : 49, {
+      opacity: 0.7, removeBg: true, colorMode: 'recolor', blackInk: pal.black, redInk: pal.red,
+    }));
     ov.selected = ov.layers.length - 1;
     ovSaveCurrent(); renderOvLayers(); ovDraw();
   };
@@ -868,6 +970,7 @@ function renderOvLayers() {
         <label class="check-inline"><input type="radio" name="ov-sel" class="ov-select" ${i === ov.selected ? 'checked' : ''}> <b>Layer ${i + 1}</b> <small>${i === ov.layers.length - 1 ? 'top' : (i === 0 ? 'bottom' : '')}</small></label>
         <div class="row" style="gap:4px">
           <label class="check-inline"><input type="checkbox" class="ov-visible" ${l.visible ? 'checked' : ''}> show</label>
+          <label class="check-inline"><input type="checkbox" class="ov-locked" ${l.locked ? 'checked' : ''}> lock</label>
           <button class="sm ov-up" title="Move up (draw later)" ${i === ov.layers.length - 1 ? 'disabled' : ''}>↑</button>
           <button class="sm ov-down" title="Move down" ${i === 0 ? 'disabled' : ''}>↓</button>
           <button class="sm ov-dup" title="Duplicate">⧉</button>
@@ -877,8 +980,14 @@ function renderOvLayers() {
       <div class="ov-grid">
         <label>Page <select class="ov-image">${imgs.map(im => `<option value="${im.image}" ${im.image === l.image ? 'selected' : ''}>${esc(ovImageLabel(im.image))}</option>`).join('')}</select></label>
         <label>Blend <select class="ov-blend">${OV_BLENDS.map(b => `<option value="${b[0]}" ${l.blend === b[0] ? 'selected' : ''}>${b[0]}</option>`).join('')}</select></label>
-        <label>Tint <input type="color" class="ov-tint" value="${l.tint || OV_TINT_PALETTE[i % OV_TINT_PALETTE.length]}" ${l.tintMode === 'none' ? '' : ''}></label>
-        <label>Tint mode <select class="ov-tintmode">${OV_TINT_MODES.map(m => `<option value="${m}" ${l.tintMode === m ? 'selected' : ''}>${m === 'none' ? 'original' : m}</option>`).join('')}</select></label>
+        <label class="ov-span check-inline"><input type="checkbox" class="ov-removebg" ${l.removeBg ? 'checked' : ''}> Remove paper (white background becomes clear)</label>
+        <label class="ov-span">Paper threshold <input type="range" class="ov-bg-thr" min="120" max="250" step="1" value="${l.bgThreshold}"> <span class="ov-bg-thr-val">${Math.round(l.bgThreshold)}</span></label>
+        <label class="ov-span">Edge softness <input type="range" class="ov-bg-soft" min="4" max="80" step="1" value="${l.bgSoftness}"> <span class="ov-bg-soft-val">${Math.round(l.bgSoftness)}</span></label>
+        <label>Colours <select class="ov-colormode"><option value="original" ${l.colorMode !== 'recolor' ? 'selected' : ''}>original</option><option value="recolor" ${l.colorMode === 'recolor' ? 'selected' : ''}>recolour ink</option></select></label>
+        <label>Black ink <input type="color" class="ov-blackink" value="${l.blackInk || ovPalette(i).black}"></label>
+        <label>Red ink <input type="color" class="ov-redink" value="${l.redInk || ovPalette(i).red}"></label>
+        <label>Tint <input type="color" class="ov-tint" value="${l.tint || OV_TINT_PALETTE[i % OV_TINT_PALETTE.length]}"></label>
+        <label>Tint mode <select class="ov-tintmode">${OV_TINT_MODES.map(m => `<option value="${m}" ${l.tintMode === m ? 'selected' : ''}>${m === 'none' ? 'off' : m}</option>`).join('')}</select></label>
         <label class="ov-span">Legend label <input type="text" class="ov-label" maxlength="80" value="${esc(l.label || '')}" placeholder="optional, shown in the legend"></label>
         <label class="ov-span">Opacity <input type="range" class="ov-opacity" min="0" max="1" step="0.01" value="${l.opacity}"> <span class="ov-op-val">${Math.round(l.opacity * 100)}%</span></label>
         <label class="ov-span">Rotation° <input type="number" class="ov-rot" step="0.1" value="${l.rotation}">
@@ -887,9 +996,12 @@ function renderOvLayers() {
           </span></label>
         <label class="check-inline"><input type="checkbox" class="ov-fliph" ${l.flipH ? 'checked' : ''}> Flip horizontal (mirror)</label>
         <label class="check-inline"><input type="checkbox" class="ov-flipv" ${l.flipV ? 'checked' : ''}> Flip vertical</label>
-        <label>Scale <input type="number" class="ov-scale" step="0.01" min="0.01" value="${l.scale}"></label>
-        <label>dx <input type="number" class="ov-dx" step="1" value="${l.dx}"></label>
-        <label>dy <input type="number" class="ov-dy" step="1" value="${l.dy}"></label>
+        <label class="check-inline ov-span"><input type="checkbox" class="ov-nonuniform" ${l.nonUniform ? 'checked' : ''}> Non-uniform scale</label>
+        <label>Scale <input type="number" class="ov-scale" step="0.01" min="0.01" value="${l.scale}" ${l.nonUniform ? 'disabled' : ''}></label>
+        <label>Scale X <input type="number" class="ov-scalex" step="0.01" min="0.01" value="${l.scaleX}" ${l.nonUniform ? '' : 'disabled'}></label>
+        <label>Scale Y <input type="number" class="ov-scaley" step="0.01" min="0.01" value="${l.scaleY}" ${l.nonUniform ? '' : 'disabled'}></label>
+        <label>x (dx) <input type="number" class="ov-dx" step="1" value="${l.dx}"></label>
+        <label>y (dy) <input type="number" class="ov-dy" step="1" value="${l.dy}"></label>
         <button class="sm ov-reset" title="Reset rotation, flips, scale and offsets">Reset transform</button>
       </div>
     </div>`;
@@ -904,17 +1016,40 @@ function renderOvLayers() {
       if (i !== ov.selected && !e.target.closest('button, input, select')) { ov.selected = i; renderOvLayers(); ovDraw(); }
     });
     card.querySelector('.ov-visible').onchange = (e) => { l.visible = e.target.checked; upd(); };
+    card.querySelector('.ov-locked').onchange = (e) => { l.locked = e.target.checked; upd(); };
     card.querySelector('.ov-image').onchange = (e) => { l.image = Number(e.target.value); upd(); };
     card.querySelector('.ov-blend').onchange = (e) => { l.blend = e.target.value; upd(); };
+    card.querySelector('.ov-removebg').onchange = (e) => { l.removeBg = e.target.checked; ov.tintCache = {}; upd(); };
+    card.querySelector('.ov-bg-thr').oninput = (e) => { l.bgThreshold = ovNum(e.target.value, 188); card.querySelector('.ov-bg-thr-val').textContent = Math.round(l.bgThreshold); ov.tintCache = {}; upd(); };
+    card.querySelector('.ov-bg-soft').oninput = (e) => { l.bgSoftness = ovNum(e.target.value, 36); card.querySelector('.ov-bg-soft-val').textContent = Math.round(l.bgSoftness); ov.tintCache = {}; upd(); };
+    card.querySelector('.ov-colormode').onchange = (e) => {
+      l.colorMode = e.target.value;
+      if (l.colorMode === 'recolor') {
+        if (!l.blackInk) l.blackInk = card.querySelector('.ov-blackink').value;
+        if (!l.redInk) l.redInk = card.querySelector('.ov-redink').value;
+      }
+      ov.tintCache = {};
+      upd();
+    };
+    card.querySelector('.ov-blackink').oninput = (e) => { l.blackInk = e.target.value; l.colorMode = 'recolor'; card.querySelector('.ov-colormode').value = 'recolor'; ov.tintCache = {}; upd(); };
+    card.querySelector('.ov-redink').oninput = (e) => { l.redInk = e.target.value; l.colorMode = 'recolor'; card.querySelector('.ov-colormode').value = 'recolor'; ov.tintCache = {}; upd(); };
+    card.querySelector('.ov-nonuniform').onchange = (e) => {
+      l.nonUniform = e.target.checked;
+      if (!l.nonUniform) { l.scaleX = l.scaleY = l.scale; }
+      else { l.scaleX = l.scaleX || l.scale; l.scaleY = l.scaleY || l.scale; }
+      renderOvLayers(); upd();
+    };
     card.querySelector('.ov-tintmode').onchange = (e) => {
       l.tintMode = e.target.value;
       if (l.tintMode !== 'none' && !l.tint) l.tint = card.querySelector('.ov-tint').value;
+      ov.tintCache = {};
       upd();
     };
     card.querySelector('.ov-tint').oninput = (e) => {
       l.tint = e.target.value;
       if (l.tintMode === 'none') l.tintMode = 'ink';
       card.querySelector('.ov-tintmode').value = l.tintMode;
+      ov.tintCache = {};
       upd();
     };
     card.querySelector('.ov-label').onchange = (e) => { l.label = e.target.value.slice(0, 80); upd(); };
@@ -924,10 +1059,16 @@ function renderOvLayers() {
     card.querySelector('.ov-rot-zero').onclick = () => { l.rotation = 0; renderOvLayers(); upd(); };
     card.querySelector('.ov-fliph').onchange = (e) => { l.flipH = e.target.checked; upd(); };
     card.querySelector('.ov-flipv').onchange = (e) => { l.flipV = e.target.checked; upd(); };
-    card.querySelector('.ov-scale').onchange = (e) => { l.scale = Math.max(0.01, ovNum(e.target.value, 1)); upd(); };
+    card.querySelector('.ov-scale').onchange = (e) => {
+      l.scale = Math.max(0.01, ovNum(e.target.value, 1));
+      if (!l.nonUniform) l.scaleX = l.scaleY = l.scale;
+      upd();
+    };
+    card.querySelector('.ov-scalex').onchange = (e) => { l.scaleX = Math.max(0.01, ovNum(e.target.value, 1)); l.nonUniform = true; upd(); };
+    card.querySelector('.ov-scaley').onchange = (e) => { l.scaleY = Math.max(0.01, ovNum(e.target.value, 1)); l.nonUniform = true; upd(); };
     card.querySelector('.ov-dx').onchange = (e) => { l.dx = ovNum(e.target.value, 0); upd(); };
     card.querySelector('.ov-dy').onchange = (e) => { l.dy = ovNum(e.target.value, 0); upd(); };
-    card.querySelector('.ov-reset').onclick = () => { Object.assign(l, { rotation: 0, flipH: false, flipV: false, scale: 1, dx: 0, dy: 0 }); renderOvLayers(); upd(); };
+    card.querySelector('.ov-reset').onclick = () => { Object.assign(l, { rotation: 0, flipH: false, flipV: false, scale: 1, scaleX: 1, scaleY: 1, nonUniform: false, dx: 0, dy: 0 }); renderOvLayers(); upd(); };
     card.querySelector('.ov-up').onclick = () => ovMoveLayer(i, +1);
     card.querySelector('.ov-down').onclick = () => ovMoveLayer(i, -1);
     card.querySelector('.ov-dup').onclick = () => { ov.layers.splice(i + 1, 0, { ...l }); ov.selected = i + 1; ovSaveCurrent(); renderOvLayers(); ovDraw(); };
@@ -960,8 +1101,19 @@ function bindOvCanvas() {
     if (pan) {
       ov.drag = { mode: 'pan', x: p.sx, y: p.sy, panX: ov.panX, panY: ov.panY };
     } else if (e.button === 0) {
+      const handle = ovHitHandle(p.sx, p.sy);
       const l = ov.layers[ov.selected];
-      ov.drag = { mode: 'layer', x: p.sx, y: p.sy, dx: l ? l.dx : 0, dy: l ? l.dy : 0, moved: false, hit: ovHitLayer(p.sx, p.sy) };
+      if (handle && l && !l.locked) {
+        const [cx, cy] = ovToWorld(l, IMG_W / 2, IMG_H / 2);
+        ov.drag = {
+          mode: handle.kind, handle: handle.id, x: p.sx, y: p.sy, moved: false,
+          scale: l.scale, scaleX: ovScaleX(l), scaleY: ovScaleY(l), rotation: l.rotation,
+          cx, cy, startDist: Math.max(1, Math.hypot((p.sx - ov.panX) / ov.zoom - cx, (p.sy - ov.panY) / ov.zoom - cy)),
+          startAng: Math.atan2((p.sy - ov.panY) / ov.zoom - cy, (p.sx - ov.panX) / ov.zoom - cx),
+        };
+      } else {
+        ov.drag = { mode: 'layer', x: p.sx, y: p.sy, dx: l ? l.dx : 0, dy: l ? l.dy : 0, moved: false, hit: ovHitLayer(p.sx, p.sy) };
+      }
     }
     e.preventDefault();
   });
@@ -975,14 +1127,49 @@ function bindOvCanvas() {
       if (ov.drag.mode === 'pan') {
         ov.panX = ov.drag.panX + ddx;
         ov.panY = ov.drag.panY + ddy;
-      } else {
+      } else if (ov.drag.mode === 'layer') {
         const l = ov.layers[ov.selected];
-        if (l && (Math.abs(ddx) > 1 || Math.abs(ddy) > 1)) {
+        if (l && !l.locked && (Math.abs(ddx) > 1 || Math.abs(ddy) > 1)) {
           ov.drag.moved = true;
           l.dx = Math.round((ov.drag.dx + ddx / ov.zoom) * 10) / 10;
           l.dy = Math.round((ov.drag.dy + ddy / ov.zoom) * 10) / 10;
           const card = $(`#ov-layers .ov-layer[data-layer="${ov.selected}"]`);
           if (card) { card.querySelector('.ov-dx').value = l.dx; card.querySelector('.ov-dy').value = l.dy; }
+        }
+      } else {
+        const l = ov.layers[ov.selected];
+        if (l && !l.locked) {
+          ov.drag.moved = true;
+          const wx = (p.sx - ov.panX) / ov.zoom, wy = (p.sy - ov.panY) / ov.zoom;
+          if (ov.drag.mode === 'rotate') {
+            const ang = Math.atan2(wy - ov.drag.cy, wx - ov.drag.cx);
+            l.rotation = Math.round((ov.drag.rotation + (ang - ov.drag.startAng) * 180 / Math.PI) * 10) / 10;
+          } else {
+            const dist = Math.max(1, Math.hypot(wx - ov.drag.cx, wy - ov.drag.cy));
+            const factor = dist / ov.drag.startDist;
+            if (ov.drag.mode === 'scaleX') {
+              l.nonUniform = true;
+              l.scaleX = Math.max(0.01, Math.round(ov.drag.scaleX * factor * 1000) / 1000);
+            } else if (ov.drag.mode === 'scaleY') {
+              l.nonUniform = true;
+              l.scaleY = Math.max(0.01, Math.round(ov.drag.scaleY * factor * 1000) / 1000);
+            } else {
+              const next = Math.max(0.01, Math.round(ov.drag.scale * factor * 1000) / 1000);
+              l.scale = next;
+              if (!l.nonUniform) l.scaleX = l.scaleY = next;
+              else {
+                l.scaleX = Math.max(0.01, Math.round(ov.drag.scaleX * factor * 1000) / 1000);
+                l.scaleY = Math.max(0.01, Math.round(ov.drag.scaleY * factor * 1000) / 1000);
+              }
+            }
+          }
+          const card = $(`#ov-layers .ov-layer[data-layer="${ov.selected}"]`);
+          if (card) {
+            card.querySelector('.ov-rot').value = l.rotation;
+            card.querySelector('.ov-scale').value = l.scale;
+            card.querySelector('.ov-scalex').value = l.scaleX;
+            card.querySelector('.ov-scaley').value = l.scaleY;
+          }
         }
       }
     }
@@ -994,7 +1181,7 @@ function bindOvCanvas() {
       ov.selected = ov.drag.hit;
       renderOvLayers();
     }
-    if (ov.drag.mode === 'layer' && ov.drag.moved) ovSaveCurrent();
+    if (ov.drag.moved && ov.drag.mode !== 'pan') ovSaveCurrent();
     ov.drag = null;
     ovDraw();
   });
@@ -1006,7 +1193,7 @@ function bindOvCanvas() {
   }, { passive: false });
   c.addEventListener('keydown', (e) => {
     const l = ov.layers[ov.selected];
-    if (!l) return;
+    if (!l || l.locked) return;
     const step = e.shiftKey ? 10 : 1;
     const map = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (!map[e.key]) return;

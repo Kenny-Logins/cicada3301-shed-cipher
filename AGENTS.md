@@ -241,7 +241,7 @@ All of these must pass before any commit that touches code:
 ```bash
 cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 crib_synth_test.py && python3 modelfit_synth_test.py && python3 search_synth_test.py && python3 runkey_synth_test.py && python3 nearmiss_count_synth_test.py
 ```
-Also run `python3 workbench/test_overlay_export.py` from the repo root.
+Also run `python3 workbench/test_overlay_export.py` and `python3 workbench/test_overlay_layers.py` from the repo root.
 
 From the repo root, `python3 run_all_tests.py` runs the selftest plus every `*_synth_test.py` and `test_*.py` it finds (CI uses the same runner).
 

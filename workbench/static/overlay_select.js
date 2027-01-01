@@ -248,7 +248,7 @@ async function ovsTypedRange(l, mode) {
 // ---- overlaps for the combined interleaved view ----
 function ovsTransformSig() {
   return JSON.stringify([
-    ov.layers.map(l => [ovsState(l).id, l.image, l.rotation, l.flipH, l.flipV, l.scale, l.dx, l.dy]),
+    ov.layers.map(l => [ovsState(l).id, l.image, l.rotation, l.flipH, l.flipV, l.scale, l.scaleX, l.scaleY, l.nonUniform, l.dx, l.dy]),
     S2.ovMode,
   ]);
 }
@@ -306,7 +306,7 @@ function ovsSelectedPairs() {
   return pairs;
 }
 function ovsLayerTransform(l) {
-  return JSON.stringify([l.image, l.rotation, l.flipH, l.flipV, l.scale, l.dx, l.dy]);
+  return JSON.stringify([l.image, l.rotation, l.flipH, l.flipV, l.scale, l.scaleX, l.scaleY, l.nonUniform, l.dx, l.dy]);
 }
 
 function ovsCombined(kind) {
@@ -722,7 +722,7 @@ function ovsDraw() {
       g.fill();
       g.globalAlpha = 1;
       // Draw just outside the rune box so the overlap finder's outlines remain visible.
-      const pad = (2.5 + (i % 2) * 1.5) / (ov.zoom * l.scale);
+      const pad = (2.5 + (i % 2) * 1.5) / (ov.zoom * Math.max(ovScaleX(l), ovScaleY(l)));
       const outer = s2WorldPoly(l, { x: b.x - pad, y: b.y - pad, w: b.w + 2 * pad, h: b.h + 2 * pad });
       path(outer);
       g.strokeStyle = 'rgba(255,255,255,0.85)';
@@ -821,7 +821,8 @@ function ovsBindCanvas(c) {
       };
     } else if (e.button === 0 && OVS.mode === 'move') {
       const idx = ov.selected, l = ov.layers[idx];
-      if (l) OVS.drag = { ...base, kind: 'layer', layer: l, dx: l.dx, dy: l.dy, hit: ovHitLayer(p[0], p[1]) };
+      if (l && !l.locked) OVS.drag = { ...base, kind: 'layer', layer: l, dx: l.dx, dy: l.dy, hit: ovHitLayer(p[0], p[1]) };
+      else if (l && l.locked) OVS.drag = { ...base, kind: 'layer', layer: l, dx: l.dx, dy: l.dy, hit: ovHitLayer(p[0], p[1]), locked: true };
     }
     ovDraw();
   });
@@ -861,7 +862,7 @@ function ovsBindCanvas(c) {
         ov.panX = d.panX + dx;
         ov.panY = d.panY + dy;
       } else if (d.kind === 'layer') {
-        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+        if (!d.locked && !d.layer.locked && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) {
           d.moved = true;
           d.layer.dx = Math.round((d.dx + dx / ov.zoom) * 10) / 10;
           d.layer.dy = Math.round((d.dy + dy / ov.zoom) * 10) / 10;

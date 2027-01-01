@@ -64,7 +64,7 @@ The preset library has a **Comprehensive Analysis** tab. It holds `lpknife/prese
 ## Rune Select and Page Overlay (step 1)
 
 - **07 Rune Select**: click, drag, Shift-click, Ctrl/Cmd-click or type ranges (`L3:5-L4:12`, `L8-L9`, `#17`, `P49:` prefix) to pick runes from the transcription, across pages. Live readout of counts, Latin, indices, primes and sums. **Use as input** / **Use as key** send the selection to the Chain Builder; copy buttons for runes, Latin and indices.
-- **08 Page Overlay**: layer view of 2+ page images with opacity, rotation, flips, scale, dx/dy (drag or type, full-resolution pixels), blend modes, order, zoom/pan, per-layer cursor coordinates, and saved/exported JSON presets. Built-in preset: image 66 shifted (−762, +564) onto image 49.
+- **08 Page Overlay**: layer view of 2+ page images with opacity, rotation, flips, uniform or non-uniform scale, x/y (`dx`/`dy`) in full-resolution pixels (drag, handles, numeric inputs, arrow-key nudge), blend modes, order, lock, zoom/pan, per-layer cursor coordinates, and saved/exported JSON presets. Each layer can remove the paper so only ink remains, and can recolour black ink and red ink separately. Built-in preset: image 66 shifted (−762, +564) onto image 49.
 - Endpoints: `/api/layout/<master>`, `/api/images`, `/api/images/NN.jpg[?size=half]`. The Workbench uses the first existing image folder in this order: `LPKNIFE_IMAGES`, `../images/scream314/assets/2014/liber-primus-complete` (relative to the repository root), then `<repo>/images/liber-primus-complete/`. If none exists, it downloads the images into `<repo>/images/liber-primus-complete/` (gitignored).
 
 
@@ -90,18 +90,27 @@ The **Overlay selection** panel below the canvas has typed ranges and a readout 
 
 **08 Page Overlay** can export the overlay you built as a PNG. Overlay viewing and export are not decryption, so the solved-page guard does not apply.
 
-1. Add layers, set each page, tint, opacity, blend, scale, rotation, flips and `dx`/`dy`.
-2. Optionally set a per-layer **Tint** (`ink` colours the dark strokes and drops the paper; `multiply` tints the whole page) and a legend label.
+1. Add layers, set each page, paper removal, black/red ink colours, opacity, blend, scale, rotation, flips and `x`/`y`.
+2. Optionally set a per-layer **Tint** (`ink` colours the dark strokes and drops the paper; `multiply` tints the whole page) and a legend label. New layers use **Remove paper** and the black/red colour pickers instead.
 3. Optionally fill **Title** / **Subtitle** and turn on **Show legend**.
 4. Optionally open **Optional extras** to add generic horizontal or vertical guide lines and labelled markers. A staff-style five-line preset is nested there and is never added unless you choose it.
 5. Click **Export image**. The dialog shows a preview of the file that will be saved.
 6. Choose scale (`0.5×`, `1×` full resolution, `2×`, or custom), crop (**Content** or **Full canvas**), background (white, match overlay, gray, black, transparent, or custom), and toggles for title, legend, selections, guides and markers.
 7. Click **Download PNG**. The default filename lists the visible image numbers, for example `lpknife_overlay_img24-40-50.png`.
 
-The export is drawn from the full-resolution page images, not from a screenshot of the viewport, and it keeps the on-screen layer order, tints, opacity, transforms, selections and any extras you added. Title, subtitle, legend and optional guide/marker labels are sized from the exported image width, with minimum and maximum sizes, so they stay readable at any scale or crop. The legend sits beside the overlay with padding and a gap. Half-size viewing does not reduce export resolution. If the output would exceed this browser's canvas limit, the Workbench clamps the size and says so. Missing or slow images stop the export with a clear message.
+The export is drawn from the full-resolution page images, not from a screenshot of the viewport, and it keeps the on-screen layer order, paper removal, ink colours, tints, opacity, transforms, selections and any extras you added. Title, subtitle, legend and optional guide/marker labels are sized from the exported image width, with minimum and maximum sizes, so they stay readable at any scale or crop. The legend sits beside the overlay with padding and a gap. Half-size viewing does not reduce export resolution. If the output would exceed this browser's canvas limit, the Workbench clamps the size and says so. Missing or slow images stop the export with a clear message.
 
-**Save current** / **Export JSON** store layers, tints, offsets, title, legend, guides and markers, so the same figure can be reloaded later. `POST /api/overlay/plan` sanitises overlay JSON and returns the default filename, a canvas-size plan, and the export text sizes for that width.
+**Save current** / **Export JSON** store layers, paper removal, ink colours, offsets, title, legend, guides and markers, so the same figure can be reloaded later. Older overlay JSON that only has `dx`/`dy` offsets still loads: missing paper-removal and colour fields keep the original page look. `POST /api/overlay/plan` sanitises overlay JSON and returns the default filename, a canvas-size plan, and the export text sizes for that width.
 
 ```bash
 python3 workbench/test_overlay_export.py
+python3 workbench/test_overlay_layers.py
 ```
+
+## Page Overlay layer tools
+
+New overlay layers start with **Remove paper** on. A luminance threshold (default 188) plus a softness band (default 36) turns off-white and JPEG-noisy paper fully transparent and keeps anti-aliased rune edges. Opacity then affects only the remaining ink. Raise the threshold to clear darker paper; lower it to keep more of the page.
+
+**Colours** can stay **original**, or **recolour ink** with separate pickers for that page's black ink and red header/accent ink. Each new layer takes the next pair from a built-in palette. Exports keep these colours.
+
+Layer tools: click a layer to select it; drag to move; corner handles scale uniformly (edge handles appear in **Non-uniform scale**); the round handle above the page rotates; arrow keys nudge by 1 px (Shift: 10 px); flip horizontal/vertical; reorder up/down; show/hide; lock; **Reset transform**. Numeric fields for `x`, `y`, scale, scale X/Y and rotation make alignments reproducible.

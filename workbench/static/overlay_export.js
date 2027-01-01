@@ -13,10 +13,17 @@ function ovIsPhone() {
 }
 
 function ovLayerDrawSource(layer, img, key) {
-  if (!layer || layer.tintMode === 'none' || !layer.tint || !img || !img.naturalWidth) return img;
-  const cacheKey = `${key}_${layer.tint}_${layer.tintMode}_${img.naturalWidth}x${img.naturalHeight}`;
+  if (!layer || !img || !img.naturalWidth) return img;
+  const needsLook = (typeof ovLayerNeedsLook === 'function') ? ovLayerNeedsLook(layer)
+    : (layer.tintMode !== 'none' && layer.tint);
+  if (!needsLook) return img;
+  const cacheKey = (typeof ovLookCacheKey === 'function')
+    ? ovLookCacheKey(layer, key, img)
+    : `${key}_${layer.tint}_${layer.tintMode}_${img.naturalWidth}x${img.naturalHeight}`;
   if (ov.tintCache[cacheKey]) return ov.tintCache[cacheKey];
-  const canvas = ovMakeTinted(img, layer.tint, layer.tintMode);
+  const canvas = (typeof ovApplyLayerLook === 'function')
+    ? ovApplyLayerLook(img, layer)
+    : ovMakeTinted(img, layer.tint, layer.tintMode);
   ov.tintCache[cacheKey] = canvas;
   return canvas;
 }
@@ -125,7 +132,9 @@ function ovLegendRows() {
     if (master != null) bits.push(`master ${master}`);
     if (lp2 != null) bits.push(`LP2 ${lp2}`);
     if (l.label) bits.push(l.label);
-    return { color: l.tintMode !== 'none' && l.tint ? l.tint : OV_TINT_PALETTE[i % OV_TINT_PALETTE.length], text: bits.join(' · '), index: i };
+    const color = (l.colorMode === 'recolor' && l.blackInk) ? l.blackInk
+      : (l.tintMode !== 'none' && l.tint ? l.tint : OV_TINT_PALETTE[i % OV_TINT_PALETTE.length]);
+    return { color, text: bits.join(' · '), index: i };
   }).filter(Boolean);
 }
 
@@ -299,7 +308,7 @@ function ovDrawLayerTo(g, layer, img, map, scale) {
   g.scale(s, s);
   g.translate(cx + layer.dx, cy + layer.dy);
   g.rotate(layer.rotation * Math.PI / 180);
-  g.scale((layer.flipH ? -1 : 1) * layer.scale, (layer.flipV ? -1 : 1) * layer.scale);
+  g.scale((layer.flipH ? -1 : 1) * ovScaleX(layer), (layer.flipV ? -1 : 1) * ovScaleY(layer));
   g.translate(-cx, -cy);
   g.globalAlpha = layer.opacity;
   g.globalCompositeOperation = (OV_BLENDS.find(b => b[0] === layer.blend) || OV_BLENDS[0])[1];
