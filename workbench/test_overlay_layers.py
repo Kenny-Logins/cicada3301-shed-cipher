@@ -191,6 +191,7 @@ class OverlayTransformJsonTest(unittest.TestCase):
         self.assertEqual(layer['scaleY'], 1.0)
         self.assertFalse(layer['nonUniform'])
         self.assertFalse(layer['removeBg'])
+        self.assertFalse(layer['useTransparent'])
         self.assertEqual(layer['colorMode'], 'original')
         self.assertFalse(layer['locked'])
         world = layer_to_world(layer, 0, 0)

@@ -28,6 +28,7 @@ AI agents: see [AGENTS.md](AGENTS.md) for commands, testing and conventions.
 | `lpknife/` | A Swiss Army knife for testing ideas against the Liber Primus pages. [Its README](lpknife/README.md) |
 | `workbench/` | Local Cicada 3301 web UI for LPKnife with visual chain builder and persistent tried-methods log. [Its README](workbench/README.md) |
 | `data/` | Rune transcription, word list, letter frequencies, my note transcription. [Credits](data/README.md) |
+| `transparent_pages/` | RGBA PNGs of the 75 Liber Primus scans with the paper made clear, used by the Workbench overlay |
 
 ## Quick start
 

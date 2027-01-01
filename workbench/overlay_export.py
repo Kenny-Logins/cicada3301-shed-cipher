@@ -173,6 +173,7 @@ def sanitize_layer(layer):
         'tint': tint,
         'tintMode': tint_mode,
         'removeBg': extra['removeBg'],
+        'useTransparent': extra['useTransparent'],
         'bgThreshold': extra['bgThreshold'],
         'bgSoftness': extra['bgSoftness'],
         'colorMode': extra['colorMode'],

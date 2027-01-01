@@ -49,6 +49,8 @@ Generated audio goes to `shed_out/` (git-ignored) or a folder outside the repo.
 | `lpknife/tried_log.json` | Persistent tried-methods log shared by CLI (`--skip-tried`, `log`) and Workbench UI |
 | `lpknife/user_presets.json` | Server-side user-saved chain presets for the Workbench UI (separate from `tried_log.json`) |
 | `workbench/` | Local LPKnife Workbench web UI (`server.py`, `static/{index.html,style.css,app.js,logo.png}`) |
+| `transparent_pages/` | 75 RGBA PNGs (`00.png`–`74.png`) of the Liber Primus scans with paper made clear |
+| `workbench/make_transparent_pages.py` | Rebuilds `transparent_pages/` from the JPG scans |
 | `lpknife/lpk/` | lpknife library (steps, engine, scoring, near-miss IoC flag, sweeps, wizard, selftest, per-loop skip stack) |
 | `lpknife/lpk/stack.py` | Public API: `per_loop_skip_stack`, `rank_per_loop_skip_stack` |
 | `lpknife/lpk/crib.py` | Crib dragging and key forensics (`crib_drag_pages`, `drag_crib`) |
@@ -241,7 +243,7 @@ All of these must pass before any commit that touches code:
 ```bash
 cd lpknife && python3 lpknife.py selftest && python3 unwrap_synth_test.py && python3 music_synth_test.py && python3 scale_synth_test.py && python3 stack_synth_test.py && python3 crib_synth_test.py && python3 modelfit_synth_test.py && python3 search_synth_test.py && python3 runkey_synth_test.py && python3 nearmiss_count_synth_test.py
 ```
-Also run `python3 workbench/test_overlay_export.py` and `python3 workbench/test_overlay_layers.py` from the repo root.
+Also run `python3 workbench/test_overlay_export.py`, `python3 workbench/test_overlay_layers.py` and `python3 workbench/test_transparent_pages.py` from the repo root.
 
 From the repo root, `python3 run_all_tests.py` runs the selftest plus every `*_synth_test.py` and `test_*.py` it finds (CI uses the same runner).
 

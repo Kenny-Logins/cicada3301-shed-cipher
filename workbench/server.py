@@ -698,6 +698,7 @@ def _run_chain(payload):
 # -------------------------------------------------------------------------
 IMAGE_W, IMAGE_H = 2400, 3600
 _IMG_CACHE = Path(os.environ.get('LPKNIFE_IMAGE_CACHE') or '/tmp/lpknife_workbench_imgcache')
+TRANSPARENT_DIR = (BASE / 'transparent_pages') if (BASE / 'transparent_pages').is_dir() else (REPO / 'transparent_pages')
 
 
 def image_for_master(m):
@@ -749,7 +750,12 @@ def _images_list():
         half = True
     except ImportError:
         half = False
-    return {'dir': str(d), 'width': IMAGE_W, 'height': IMAGE_H, 'images': out, 'half_available': half}
+    transparent = TRANSPARENT_DIR.is_dir() and all((TRANSPARENT_DIR / f'{i:02d}.png').is_file() for i in range(75))
+    return {
+        'dir': str(d), 'width': IMAGE_W, 'height': IMAGE_H, 'images': out,
+        'half_available': half, 'transparent_available': transparent,
+        'transparent_dir': str(TRANSPARENT_DIR) if TRANSPARENT_DIR.is_dir() else None,
+    }
 
 
 def _image_bytes(name, half=False):
@@ -777,6 +783,33 @@ def _image_bytes(name, half=False):
                 os.replace(tmp, cached)
         return cached.read_bytes(), 'image/jpeg'
     return target.read_bytes(), 'image/jpeg'
+
+
+def _transparent_bytes(name, half=False):
+    """Return (bytes, content_type) for NN.png in transparent_pages/, or None."""
+    if not re.fullmatch(r'\d{2}\.png', name):
+        return None
+    folder = TRANSPARENT_DIR.resolve()
+    target = (folder / name).resolve()
+    if not target.is_file() or target.parent != folder:
+        return None
+    if half:
+        try:
+            from PIL import Image
+        except ImportError:
+            half = False
+    if half:
+        _IMG_CACHE.mkdir(parents=True, exist_ok=True)
+        cached = _IMG_CACHE / (target.stem + '_transparent_half.png')
+        if not cached.is_file() or cached.stat().st_mtime < target.stat().st_mtime:
+            with Image.open(target) as im:
+                im = im.convert('RGBA')
+                im = im.resize((max(1, im.width // 2), max(1, im.height // 2)), Image.LANCZOS)
+                tmp = cached.with_suffix('.tmp')
+                im.save(tmp, 'PNG')
+                os.replace(tmp, cached)
+        return cached.read_bytes(), 'image/png'
+    return target.read_bytes(), 'image/png'
 
 
 def _page_layout(n):
@@ -1148,7 +1181,7 @@ class Handler(SimpleHTTPRequestHandler):
             if path.startswith('/api/images/'):
                 name = unquote(path[len('/api/images/'):])
                 half = (qs.get('size') or [''])[0] == 'half'
-                got = _image_bytes(name, half)
+                got = _transparent_bytes(name, half) if name.endswith('.png') else _image_bytes(name, half)
                 if not got:
                     return self._send_json({'error': 'Image not found'}, 404)
                 raw, ctype = got

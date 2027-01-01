@@ -69,7 +69,8 @@ function ovClassifyInk(r, g, b, threshold, softness) {
 
 function ovLayerNeedsLook(layer) {
   if (!layer) return false;
-  if (layer.removeBg) return true;
+  if (layer.removeBg && !layer.useTransparent) return true;
+  if (layer.useTransparent && layer.colorMode === 'recolor') return true;
   if (layer.colorMode === 'recolor') return true;
   if (layer.tintMode && layer.tintMode !== 'none' && layer.tint) return true;
   return false;
@@ -78,7 +79,7 @@ function ovLayerNeedsLook(layer) {
 function ovLookCacheKey(layer, key, img) {
   return [
     key, img.naturalWidth + 'x' + img.naturalHeight,
-    layer.removeBg ? 1 : 0, layer.bgThreshold, layer.bgSoftness,
+    layer.removeBg ? 1 : 0, layer.useTransparent ? 1 : 0, layer.bgThreshold, layer.bgSoftness,
     layer.colorMode, layer.blackInk, layer.redInk,
     layer.tintMode, layer.tint,
   ].join('_');
@@ -97,7 +98,7 @@ function ovApplyLayerLook(img, layer) {
     g.fillRect(0, 0, w, h);
     g.globalCompositeOperation = 'destination-in';
     g.drawImage(img, 0, 0);
-    if (!layer.removeBg && layer.colorMode !== 'recolor') return c;
+    if (!layer.removeBg && !layer.useTransparent && layer.colorMode !== 'recolor') return c;
   }
 
   const data = g.getImageData(0, 0, w, h);
@@ -113,7 +114,9 @@ function ovApplyLayerLook(img, layer) {
   for (let i = 0; i < p.length; i += 4) {
     const r = p[i], gv = p[i + 1], b = p[i + 2];
     let inkAlpha = 1;
-    if (layer.removeBg || legacyInk) {
+    if (layer.useTransparent) {
+      if (p[i + 3] <= 0) continue;
+    } else if (layer.removeBg || legacyInk) {
       if (legacyInk && !layer.removeBg) {
         const lum = ovLuminance(r, gv, b);
         inkAlpha = (paper - lum) / paper;
@@ -132,14 +135,18 @@ function ovApplyLayerLook(img, layer) {
       p[i] = tintRgb[0]; p[i + 1] = tintRgb[1]; p[i + 2] = tintRgb[2];
     } else if (layer.colorMode === 'recolor') {
       let kind;
-      if (layer.removeBg) kind = ovClassifyInk(r, gv, b, threshold, softness);
+      if (layer.useTransparent) {
+        if (p[i + 3] < 8) kind = 'paper';
+        else if (ovIsRedInk(r, gv, b) || (ovRedness(r, gv, b) >= 22 && r >= 70)) kind = 'red';
+        else kind = 'black';
+      } else if (layer.removeBg) kind = ovClassifyInk(r, gv, b, threshold, softness);
       else if (ovIsRedInk(r, gv, b) || (ovRedness(r, gv, b) >= 22 && r >= 70)) kind = 'red';
       else if (ovLuminance(r, gv, b) >= threshold) kind = 'paper';
       else kind = 'black';
       if (kind === 'red') { p[i] = red[0]; p[i + 1] = red[1]; p[i + 2] = red[2]; }
       else if (kind !== 'paper') { p[i] = black[0]; p[i + 1] = black[1]; p[i + 2] = black[2]; }
     }
-    p[i + 3] = Math.round(p[i + 3] * inkAlpha);
+    if (!layer.useTransparent) p[i + 3] = Math.round(p[i + 3] * inkAlpha);
   }
   g.putImageData(data, 0, 0);
   return c;

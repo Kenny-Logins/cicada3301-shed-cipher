@@ -64,8 +64,8 @@ The preset library has a **Comprehensive Analysis** tab. It holds `lpknife/prese
 ## Rune Select and Page Overlay (step 1)
 
 - **07 Rune Select**: click, drag, Shift-click, Ctrl/Cmd-click or type ranges (`L3:5-L4:12`, `L8-L9`, `#17`, `P49:` prefix) to pick runes from the transcription, across pages. Live readout of counts, Latin, indices, primes and sums. **Use as input** / **Use as key** send the selection to the Chain Builder; copy buttons for runes, Latin and indices.
-- **08 Page Overlay**: layer view of 2+ page images with opacity, rotation, flips, uniform or non-uniform scale, x/y (`dx`/`dy`) in full-resolution pixels (drag, handles, numeric inputs, arrow-key nudge), blend modes, order, lock, zoom/pan, per-layer cursor coordinates, and saved/exported JSON presets. Each layer can remove the paper so only ink remains, and can recolour black ink and red ink separately. Built-in preset: image 66 shifted (−762, +564) onto image 49.
-- Endpoints: `/api/layout/<master>`, `/api/images`, `/api/images/NN.jpg[?size=half]`. The Workbench uses the first existing image folder in this order: `LPKNIFE_IMAGES`, `../images/scream314/assets/2014/liber-primus-complete` (relative to the repository root), then `<repo>/images/liber-primus-complete/`. If none exists, it downloads the images into `<repo>/images/liber-primus-complete/` (gitignored).
+- **08 Page Overlay**: layer view of 2+ page images with opacity, rotation, flips, uniform or non-uniform scale, x/y (`dx`/`dy`) in full-resolution pixels (drag, handles, numeric inputs, arrow-key nudge), blend modes, order, lock, zoom/pan, per-layer cursor coordinates, and saved/exported JSON presets. Each layer can use the pre-made transparent page, or the live **Remove paper** matte, and can recolour black ink and red ink separately. Built-in preset: image 66 shifted (−762, +564) onto image 49.
+- Endpoints: `/api/layout/<master>`, `/api/images`, `/api/images/NN.jpg[?size=half]`, `/api/images/NN.png[?size=half]`. The Workbench uses the first existing image folder in this order: `LPKNIFE_IMAGES`, `../images/scream314/assets/2014/liber-primus-complete` (relative to the repository root), then `<repo>/images/liber-primus-complete/`. If none exists, it downloads the images into `<repo>/images/liber-primus-complete/` (gitignored). Transparent pages are served from `<repo>/transparent_pages/`.
 
 
 ## Image Rune Selection, Fix Mode & Overlapping Runes (Steps 2–3)
@@ -77,6 +77,16 @@ The preset library has a **Comprehensive Analysis** tab. It holds `lpknife/prese
 
 ## Page images
 The 75 page images (00.jpg–74.jpg) are not stored in this repo. On first start, the Workbench downloads them once (about 50 MB) from the public scream314/cicada3301 archive into `images/liber-primus-complete/` (gitignored) and checks each file's SHA-256. To fetch manually: `python workbench/fetch_images.py`. To use your own copy, set `LPKNIFE_IMAGES=/path/to/folder`. The Workbench uses the first existing image folder in this order: `LPKNIFE_IMAGES`, `../images/scream314/assets/2014/liber-primus-complete` (relative to the repository root), then `<repo>/images/liber-primus-complete/`. If none exists, it downloads the images into `<repo>/images/liber-primus-complete/` (gitignored).
+
+## Transparent pages
+`transparent_pages/00.png`–`74.png` are RGBA copies of those scans with the paper made clear. Image numbering is unchanged (master = image − 1, LP2 page = image − 17). Rebuild them from the JPGs with:
+
+```bash
+python3 workbench/fetch_images.py
+python3 workbench/make_transparent_pages.py
+```
+
+The script uses a soft matte: alpha comes from `min(R,G,B)` darkness relative to the paper level at the 90th percentile, so black and red ink stay and white/off-white paper becomes clear.
 
 Page numbering: master = image − 1 and LP2 page = image − 17 (so LP2 page = master − 16), where image is the number of the full scan NN.jpg. For example, image 38.jpg is master 37 and LP2 page 21. Master 1 is the exception: its text is printed on image 01.jpg (00.jpg is the cover and 02.jpg is the chapter title).
 
@@ -105,11 +115,12 @@ The export is drawn from the full-resolution page images, not from a screenshot 
 ```bash
 python3 workbench/test_overlay_export.py
 python3 workbench/test_overlay_layers.py
+python3 workbench/test_transparent_pages.py
 ```
 
 ## Page Overlay layer tools
 
-New overlay layers start with **Remove paper** on. A luminance threshold (default 188) plus a softness band (default 36) turns off-white and JPEG-noisy paper fully transparent and keeps anti-aliased rune edges. Opacity then affects only the remaining ink. Raise the threshold to clear darker paper; lower it to keep more of the page.
+New overlay layers start with **Use pre-made transparent page** on, which loads `transparent_pages/NN.png`. **Remove paper** is the live matte on the JPG: a luminance threshold (default 188) plus a softness band (default 36) turns off-white and JPEG-noisy paper fully transparent and keeps anti-aliased rune edges. Opacity then affects only the remaining ink. Raise the threshold to clear darker paper; lower it to keep more of the page. Recolouring and transforms work with either paper option.
 
 **Colours** can stay **original**, or **recolour ink** with separate pickers for that page's black ink and red header/accent ink. Each new layer takes the next pair from a built-in palette. Exports keep these colours.
 

@@ -125,21 +125,32 @@ def hex_rgb(value, default=(0, 0, 0)):
 def apply_pixel(r, g, b, a, layer):
     """Return (r, g, b, a) after optional paper removal and ink recolouring."""
     layer = layer or {}
-    remove_bg = bool(layer.get('removeBg'))
+    remove_bg = bool(layer.get('removeBg')) and not bool(layer.get('useTransparent'))
+    use_transparent = bool(layer.get('useTransparent'))
     color_mode = layer.get('colorMode') if layer.get('colorMode') in COLOR_MODES else 'original'
     threshold = layer.get('bgThreshold', DEFAULT_BG_THRESHOLD)
     softness = layer.get('bgSoftness', DEFAULT_BG_SOFTNESS)
     src_a = _clamp(_num(a, 255.0), 0.0, 255.0)
 
     ink_alpha = 1.0
-    if remove_bg:
+    if use_transparent:
+        if src_a <= 0:
+            return (r, g, b, 0)
+    elif remove_bg:
         ink_alpha = paper_matte_alpha(r, g, b, threshold, softness)
         if ink_alpha <= 0.0:
             return (r, g, b, 0)
 
     out_r, out_g, out_b = r, g, b
     if color_mode == 'recolor':
-        if remove_bg:
+        if use_transparent:
+            if src_a < 8:
+                kind = 'paper'
+            elif is_red_ink(r, g, b) or (redness(r, g, b) >= 22 and r >= 70):
+                kind = 'red'
+            else:
+                kind = 'black'
+        elif remove_bg:
             kind = classify_ink(r, g, b, threshold, softness)
         elif is_red_ink(r, g, b) or (redness(r, g, b) >= 22 and r >= 70):
             kind = 'red'
@@ -164,7 +175,8 @@ def apply_layer_look(image, layer):
     rgba = image.convert('RGBA')
     arr = np.array(rgba, dtype=np.uint8, copy=True)
     layer = layer or {}
-    remove_bg = bool(layer.get('removeBg'))
+    use_transparent = bool(layer.get('useTransparent'))
+    remove_bg = bool(layer.get('removeBg')) and not use_transparent
     color_mode = layer.get('colorMode') if layer.get('colorMode') in COLOR_MODES else 'original'
     if not remove_bg and color_mode != 'recolor':
         return Image.fromarray(arr, 'RGBA')
@@ -210,7 +222,9 @@ def apply_layer_look(image, layer):
         ink_alpha = np.ones_like(lum, dtype=np.float32)
 
     if color_mode == 'recolor':
-        if remove_bg:
+        if use_transparent:
+            paper = arr[:, :, 3] < 8
+        elif remove_bg:
             paper = ink_alpha <= 0.02
         else:
             thr = float(_clamp(_num(threshold, DEFAULT_BG_THRESHOLD), 1.0, 255.0))
@@ -330,6 +344,7 @@ def extra_layer_fields(layer, defaults_for_new=False):
         'dx': _num(dx, 0.0),
         'dy': _num(dy, 0.0),
         'removeBg': remove_bg,
+        'useTransparent': bool(layer.get('useTransparent')),
         'bgThreshold': _clamp(_num(layer.get('bgThreshold'), DEFAULT_BG_THRESHOLD), 1.0, 255.0),
         'bgSoftness': _clamp(_num(layer.get('bgSoftness'), DEFAULT_BG_SOFTNESS), 1.0, 120.0),
         'colorMode': color_mode,

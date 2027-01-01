@@ -496,7 +496,8 @@ function ovLayer(image, extra = {}) {
     image, visible: true, locked: false, opacity: 1, rotation: 0, flipH: false, flipV: false,
     scale: 1, scaleX: 1, scaleY: 1, nonUniform: false, dx: 0, dy: 0, blend: 'normal',
     tint: '', tintMode: 'none', label: '',
-    removeBg: true, bgThreshold: (typeof OV_BG_THRESHOLD === 'number' ? OV_BG_THRESHOLD : 188),
+    removeBg: true, useTransparent: false,
+    bgThreshold: (typeof OV_BG_THRESHOLD === 'number' ? OV_BG_THRESHOLD : 188),
     bgSoftness: (typeof OV_BG_SOFTNESS === 'number' ? OV_BG_SOFTNESS : 36),
     colorMode: 'recolor', blackInk: pal.black, redInk: pal.red,
     ...extra,
@@ -525,10 +526,11 @@ const OV_BUILTIN = [
 const ov = {
   images: null,
   layers: [
-    ovLayer(49, { opacity: 1, colorMode: 'original', blackInk: '#1a1a1a', redInk: '#c0392b' }),
+    ovLayer(49, { opacity: 1, colorMode: 'original', blackInk: '#1a1a1a', redInk: '#c0392b', useTransparent: true, removeBg: false }),
     ovLayer(66, {
       opacity: 0.85, dx: -762, dy: 564, blend: 'normal',
       colorMode: 'recolor', blackInk: '#196f3d', redInk: '#7dcea0',
+      useTransparent: true, removeBg: false,
     }),
   ],
   selected: 1,
@@ -650,6 +652,7 @@ function ovSanitizeLayer(l) {
     tint,
     tintMode,
     removeBg: l.removeBg == null ? false : !!l.removeBg,
+    useTransparent: !!l.useTransparent,
     bgThreshold: Math.min(255, Math.max(1, ovNum(l.bgThreshold, typeof OV_BG_THRESHOLD === 'number' ? OV_BG_THRESHOLD : 188))),
     bgSoftness: Math.min(120, Math.max(1, ovNum(l.bgSoftness, typeof OV_BG_SOFTNESS === 'number' ? OV_BG_SOFTNESS : 36))),
     colorMode,
@@ -665,14 +668,15 @@ function ovImageLabel(i) {
   return `img ${pad2(i)}` + (m == null ? (i === 0 ? ' (cover)' : ' (chapter title)') : ` · master ${m}`) + (info && m != null && !info.has_runes ? ' (no runes)' : '');
 }
 
-function ovImgKey(i) { return `${pad2(i)}_${ov.half ? 'half' : 'full'}`; }
-function ovGetImage(i) {
-  const key = ovImgKey(i);
+function ovImgKey(i, transparent) { return `${pad2(i)}_${ov.half ? 'half' : 'full'}_${transparent ? 't' : 'j'}`; }
+function ovGetImage(i, transparent) {
+  const key = ovImgKey(i, transparent);
   if (!ov.imgs[key]) {
     const img = new Image();
     img.onload = () => ovDraw();
     img.onerror = () => { img.failed = true; ovDraw(); };
-    img.src = `/api/images/${pad2(i)}.jpg${ov.half ? '?size=half' : ''}`;
+    const ext = transparent ? 'png' : 'jpg';
+    img.src = `/api/images/${pad2(i)}.${ext}${ov.half ? '?size=half' : ''}`;
     ov.imgs[key] = img;
   }
   return ov.imgs[key];
@@ -733,7 +737,7 @@ function ovDraw() {
   }
   const g = c.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const paperGone = ov.layers.some(l => l.visible && l.removeBg);
+  const paperGone = ov.layers.some(l => l.visible && (l.removeBg || l.useTransparent));
   if (paperGone && ov.background === 'white') ovFillChecker(g, w, h);
   else {
     g.fillStyle = ov.background === 'black' ? '#000' : (ov.background === 'gray' ? '#808080' : '#fff');
@@ -744,7 +748,7 @@ function ovDraw() {
 
   ov.layers.forEach((l, idx) => {
     if (!l.visible) return;
-    const img = ovGetImage(l.image);
+    const img = ovGetImage(l.image, l.useTransparent);
     const cx = IMG_W / 2, cy = IMG_H / 2;
     g.save();
     g.beginPath(); g.rect(0, 0, w, h); g.clip();
@@ -757,7 +761,7 @@ function ovDraw() {
     g.globalAlpha = l.opacity;
     g.globalCompositeOperation = (OV_BLENDS.find(b => b[0] === l.blend) || OV_BLENDS[0])[1];
     if (img.complete && img.naturalWidth) {
-      const src = (typeof ovLayerDrawSource === 'function') ? ovLayerDrawSource(l, img, ovImgKey(l.image)) : img;
+      const src = (typeof ovLayerDrawSource === 'function') ? ovLayerDrawSource(l, img, ovImgKey(l.image, l.useTransparent)) : img;
       const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
       g.drawImage(src, 0, 0, sw, sh, 0, 0, IMG_W, IMG_H);
     }
@@ -932,7 +936,7 @@ async function renderOverlayTab() {
     const last = ov.layers[ov.layers.length - 1];
     const pal = ovPalette(ov.layers.length);
     ov.layers.push(ovLayer(last ? last.image : 49, {
-      opacity: 0.7, removeBg: true, colorMode: 'recolor', blackInk: pal.black, redInk: pal.red,
+      opacity: 0.7, removeBg: false, useTransparent: true, colorMode: 'recolor', blackInk: pal.black, redInk: pal.red,
     }));
     ov.selected = ov.layers.length - 1;
     ovSaveCurrent(); renderOvLayers(); ovDraw();
@@ -980,7 +984,8 @@ function renderOvLayers() {
       <div class="ov-grid">
         <label>Page <select class="ov-image">${imgs.map(im => `<option value="${im.image}" ${im.image === l.image ? 'selected' : ''}>${esc(ovImageLabel(im.image))}</option>`).join('')}</select></label>
         <label>Blend <select class="ov-blend">${OV_BLENDS.map(b => `<option value="${b[0]}" ${l.blend === b[0] ? 'selected' : ''}>${b[0]}</option>`).join('')}</select></label>
-        <label class="ov-span check-inline"><input type="checkbox" class="ov-removebg" ${l.removeBg ? 'checked' : ''}> Remove paper (white background becomes clear)</label>
+        <label class="ov-span check-inline"><input type="checkbox" class="ov-transparent" ${l.useTransparent ? 'checked' : ''}> Use pre-made transparent page</label>
+        <label class="ov-span check-inline"><input type="checkbox" class="ov-removebg" ${l.removeBg ? 'checked' : ''} ${l.useTransparent ? 'disabled' : ''}> Remove paper (live matte; white background becomes clear)</label>
         <label class="ov-span">Paper threshold <input type="range" class="ov-bg-thr" min="120" max="250" step="1" value="${l.bgThreshold}"> <span class="ov-bg-thr-val">${Math.round(l.bgThreshold)}</span></label>
         <label class="ov-span">Edge softness <input type="range" class="ov-bg-soft" min="4" max="80" step="1" value="${l.bgSoftness}"> <span class="ov-bg-soft-val">${Math.round(l.bgSoftness)}</span></label>
         <label>Colours <select class="ov-colormode"><option value="original" ${l.colorMode !== 'recolor' ? 'selected' : ''}>original</option><option value="recolor" ${l.colorMode === 'recolor' ? 'selected' : ''}>recolour ink</option></select></label>
@@ -1019,7 +1024,14 @@ function renderOvLayers() {
     card.querySelector('.ov-locked').onchange = (e) => { l.locked = e.target.checked; upd(); };
     card.querySelector('.ov-image').onchange = (e) => { l.image = Number(e.target.value); upd(); };
     card.querySelector('.ov-blend').onchange = (e) => { l.blend = e.target.value; upd(); };
-    card.querySelector('.ov-removebg').onchange = (e) => { l.removeBg = e.target.checked; ov.tintCache = {}; upd(); };
+    card.querySelector('.ov-transparent').onchange = (e) => {
+      l.useTransparent = e.target.checked;
+      if (l.useTransparent) l.removeBg = false;
+      ov.tintCache = {};
+      renderOvLayers();
+      upd();
+    };
+    card.querySelector('.ov-removebg').onchange = (e) => { l.removeBg = e.target.checked; if (l.removeBg) l.useTransparent = false; ov.tintCache = {}; renderOvLayers(); upd(); };
     card.querySelector('.ov-bg-thr').oninput = (e) => { l.bgThreshold = ovNum(e.target.value, 188); card.querySelector('.ov-bg-thr-val').textContent = Math.round(l.bgThreshold); ov.tintCache = {}; upd(); };
     card.querySelector('.ov-bg-soft').oninput = (e) => { l.bgSoftness = ovNum(e.target.value, 36); card.querySelector('.ov-bg-soft-val').textContent = Math.round(l.bgSoftness); ov.tintCache = {}; upd(); };
     card.querySelector('.ov-colormode').onchange = (e) => {

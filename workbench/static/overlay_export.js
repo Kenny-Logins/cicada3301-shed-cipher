@@ -193,25 +193,36 @@ function ovPlanSize(width, height, scale) {
   };
 }
 
-function ovLoadFullImage(image) {
+function ovLoadFullImage(image, transparent) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const timer = setTimeout(() => reject(new Error('Timed out loading image ' + pad2(image))), 30000);
     img.onload = () => { clearTimeout(timer); resolve(img); };
     img.onerror = () => { clearTimeout(timer); reject(new Error('Could not load image ' + pad2(image))); };
-    img.src = '/api/images/' + pad2(image) + '.jpg';
+    img.src = '/api/images/' + pad2(image) + (transparent ? '.png' : '.jpg');
   });
 }
 
+function ovExportImageKey(layer) {
+  return pad2(layer.image) + (layer.useTransparent ? ':t' : ':j');
+}
+
 async function ovEnsureFullImages(onProgress) {
-  const needed = [...new Set(ovVisibleLayers().map(l => l.image))];
+  const needed = [];
+  const seen = new Set();
+  for (const layer of ovVisibleLayers()) {
+    const key = ovExportImageKey(layer);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    needed.push({ key, image: layer.image, transparent: !!layer.useTransparent });
+  }
   const loaded = {};
   const missing = [];
   for (let i = 0; i < needed.length; i++) {
-    const image = needed[i];
-    if (onProgress) onProgress(`Loading full-resolution image ${pad2(image)} (${i + 1}/${needed.length})…`);
-    try { loaded[image] = await ovLoadFullImage(image); }
-    catch (err) { missing.push(pad2(image) + ': ' + err.message); }
+    const item = needed[i];
+    if (onProgress) onProgress(`Loading full-resolution image ${pad2(item.image)} (${i + 1}/${needed.length})…`);
+    try { loaded[item.key] = await ovLoadFullImage(item.image, item.transparent); }
+    catch (err) { missing.push(pad2(item.image) + ': ' + err.message); }
   }
   if (missing.length) throw new Error('Missing page images. ' + missing.join(' · '));
   if (!needed.length) throw new Error('No visible layers to export.');
@@ -490,7 +501,7 @@ async function ovRenderExport(opts, onProgress) {
   const map = ovWorldMapper(layout);
   for (const layer of ov.layers) {
     if (!layer.visible) continue;
-    ovDrawLayerTo(g, layer, images[layer.image], map, scale);
+    ovDrawLayerTo(g, layer, images[ovExportImageKey(layer)], map, scale);
   }
   if (opts.guides) ovDrawGuides(g, map, scale, layout.crop, layout.sizes.label);
   if (opts.markers) ovDrawMarkers(g, map, scale, layout.sizes.label);
