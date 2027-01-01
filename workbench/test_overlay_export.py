@@ -78,6 +78,9 @@ class OverlayExportHelpersTest(unittest.TestCase):
         self.assertEqual(layer['tint'], '#c0392b')
         self.assertEqual(layer['tintMode'], 'ink')
         self.assertEqual(layer['blend'], 'normal')
+        self.assertFalse(layer['removeBg'])
+        self.assertEqual(layer['colorMode'], 'original')
+        self.assertEqual(layer['dx'], 0.0)
         self.assertEqual(state['figure']['title'], 'Five pages')
         self.assertTrue(state['figure']['showLegend'])
         self.assertEqual(state['figure']['guides'][0]['label'], 'F5')
@@ -161,6 +164,14 @@ class OverlayExportServerTest(unittest.TestCase):
         self.assertIn('ovRenderExport', body)
         self.assertIn('ovExportTextSizes', body)
         self.assertIn('w * 0.022', body)
+        self.assertIn('ovScaleX', body)
+
+    def test_layer_script_is_served(self):
+        with urllib.request.urlopen(self._url('/overlay_layers.js'), timeout=10) as res:
+            body = res.read().decode('utf-8')
+        self.assertIn('ovPaperMatteAlpha', body)
+        self.assertIn('Remove paper', Path(BASE / 'static' / 'step1.js').read_text(encoding='utf-8'))
+        self.assertIn('Black ink', Path(BASE / 'static' / 'step1.js').read_text(encoding='utf-8'))
 
     def test_solved_page_guard_still_excludes_solved_pages_from_runs(self):
         payload = json.dumps({

@@ -991,6 +991,8 @@ textarea { width: 100%; min-height: 160px; font-family: var(--mono); }
 .ov-grid input[type=number] { width: 80px; padding: 3px 5px; font-size: 12px; }
 .ov-grid select { max-width: 170px; padding: 3px 5px; font-size: 12px; }
 .ov-grid input[type=range] { flex: 1; accent-color: var(--green); }
+.ov-grid input[type=color] { width: 36px; height: 24px; padding: 0; border: 1px solid var(--line); background: transparent; }
+.ov-layer.locked { opacity: 0.92; }
 .ov-presets { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 8px; }
 .sm-file { font-size: 12px; color: var(--ink-dim); display: inline-flex; align-items: center; gap: 4px; }
 .sm-file input { max-width: 190px; font-size: 11px; }

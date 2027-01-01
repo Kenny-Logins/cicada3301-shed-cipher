@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 import re
 
+from overlay_layers import extra_layer_fields
+
 IMAGE_MIN, IMAGE_MAX = 0, 74
 HEX_COLOR = re.compile(r'^#?[0-9A-Fa-f]{6}$')
 TINT_MODES = ('none', 'ink', 'multiply')
@@ -152,6 +154,7 @@ def sanitize_layer(layer):
     if tint_mode != 'none' and not tint:
         tint_mode = 'none'
     label = str(layer.get('label') or '')[:80]
+    extra = extra_layer_fields(layer, defaults_for_new=False)
     return {
         'image': clamp_image(layer.get('image', 0)),
         'visible': layer.get('visible') is not False,
@@ -159,12 +162,23 @@ def sanitize_layer(layer):
         'rotation': _num(layer.get('rotation'), 0.0),
         'flipH': bool(layer.get('flipH')),
         'flipV': bool(layer.get('flipV')),
-        'scale': max(0.01, _num(layer.get('scale'), 1.0)),
-        'dx': _num(layer.get('dx'), 0.0),
-        'dy': _num(layer.get('dy'), 0.0),
+        'scale': extra['scale'],
+        'scaleX': extra['scaleX'],
+        'scaleY': extra['scaleY'],
+        'nonUniform': extra['nonUniform'],
+        'dx': extra['dx'],
+        'dy': extra['dy'],
+        'locked': extra['locked'],
         'blend': blend,
         'tint': tint,
         'tintMode': tint_mode,
+        'removeBg': extra['removeBg'],
+        'useTransparent': extra['useTransparent'],
+        'bgThreshold': extra['bgThreshold'],
+        'bgSoftness': extra['bgSoftness'],
+        'colorMode': extra['colorMode'],
+        'blackInk': extra['blackInk'],
+        'redInk': extra['redInk'],
         'label': label,
     }
 

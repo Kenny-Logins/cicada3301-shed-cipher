@@ -13,10 +13,17 @@ function ovIsPhone() {
 }
 
 function ovLayerDrawSource(layer, img, key) {
-  if (!layer || layer.tintMode === 'none' || !layer.tint || !img || !img.naturalWidth) return img;
-  const cacheKey = `${key}_${layer.tint}_${layer.tintMode}_${img.naturalWidth}x${img.naturalHeight}`;
+  if (!layer || !img || !img.naturalWidth) return img;
+  const needsLook = (typeof ovLayerNeedsLook === 'function') ? ovLayerNeedsLook(layer)
+    : (layer.tintMode !== 'none' && layer.tint);
+  if (!needsLook) return img;
+  const cacheKey = (typeof ovLookCacheKey === 'function')
+    ? ovLookCacheKey(layer, key, img)
+    : `${key}_${layer.tint}_${layer.tintMode}_${img.naturalWidth}x${img.naturalHeight}`;
   if (ov.tintCache[cacheKey]) return ov.tintCache[cacheKey];
-  const canvas = ovMakeTinted(img, layer.tint, layer.tintMode);
+  const canvas = (typeof ovApplyLayerLook === 'function')
+    ? ovApplyLayerLook(img, layer)
+    : ovMakeTinted(img, layer.tint, layer.tintMode);
   ov.tintCache[cacheKey] = canvas;
   return canvas;
 }
@@ -125,7 +132,9 @@ function ovLegendRows() {
     if (master != null) bits.push(`master ${master}`);
     if (lp2 != null) bits.push(`LP2 ${lp2}`);
     if (l.label) bits.push(l.label);
-    return { color: l.tintMode !== 'none' && l.tint ? l.tint : OV_TINT_PALETTE[i % OV_TINT_PALETTE.length], text: bits.join(' · '), index: i };
+    const color = (l.colorMode === 'recolor' && l.blackInk) ? l.blackInk
+      : (l.tintMode !== 'none' && l.tint ? l.tint : OV_TINT_PALETTE[i % OV_TINT_PALETTE.length]);
+    return { color, text: bits.join(' · '), index: i };
   }).filter(Boolean);
 }
 
@@ -184,25 +193,36 @@ function ovPlanSize(width, height, scale) {
   };
 }
 
-function ovLoadFullImage(image) {
+function ovLoadFullImage(image, transparent) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const timer = setTimeout(() => reject(new Error('Timed out loading image ' + pad2(image))), 30000);
     img.onload = () => { clearTimeout(timer); resolve(img); };
     img.onerror = () => { clearTimeout(timer); reject(new Error('Could not load image ' + pad2(image))); };
-    img.src = '/api/images/' + pad2(image) + '.jpg';
+    img.src = '/api/images/' + pad2(image) + (transparent ? '.png' : '.jpg');
   });
 }
 
+function ovExportImageKey(layer) {
+  return pad2(layer.image) + (layer.useTransparent ? ':t' : ':j');
+}
+
 async function ovEnsureFullImages(onProgress) {
-  const needed = [...new Set(ovVisibleLayers().map(l => l.image))];
+  const needed = [];
+  const seen = new Set();
+  for (const layer of ovVisibleLayers()) {
+    const key = ovExportImageKey(layer);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    needed.push({ key, image: layer.image, transparent: !!layer.useTransparent });
+  }
   const loaded = {};
   const missing = [];
   for (let i = 0; i < needed.length; i++) {
-    const image = needed[i];
-    if (onProgress) onProgress(`Loading full-resolution image ${pad2(image)} (${i + 1}/${needed.length})…`);
-    try { loaded[image] = await ovLoadFullImage(image); }
-    catch (err) { missing.push(pad2(image) + ': ' + err.message); }
+    const item = needed[i];
+    if (onProgress) onProgress(`Loading full-resolution image ${pad2(item.image)} (${i + 1}/${needed.length})…`);
+    try { loaded[item.key] = await ovLoadFullImage(item.image, item.transparent); }
+    catch (err) { missing.push(pad2(item.image) + ': ' + err.message); }
   }
   if (missing.length) throw new Error('Missing page images. ' + missing.join(' · '));
   if (!needed.length) throw new Error('No visible layers to export.');
@@ -299,7 +319,7 @@ function ovDrawLayerTo(g, layer, img, map, scale) {
   g.scale(s, s);
   g.translate(cx + layer.dx, cy + layer.dy);
   g.rotate(layer.rotation * Math.PI / 180);
-  g.scale((layer.flipH ? -1 : 1) * layer.scale, (layer.flipV ? -1 : 1) * layer.scale);
+  g.scale((layer.flipH ? -1 : 1) * ovScaleX(layer), (layer.flipV ? -1 : 1) * ovScaleY(layer));
   g.translate(-cx, -cy);
   g.globalAlpha = layer.opacity;
   g.globalCompositeOperation = (OV_BLENDS.find(b => b[0] === layer.blend) || OV_BLENDS[0])[1];
@@ -481,7 +501,7 @@ async function ovRenderExport(opts, onProgress) {
   const map = ovWorldMapper(layout);
   for (const layer of ov.layers) {
     if (!layer.visible) continue;
-    ovDrawLayerTo(g, layer, images[layer.image], map, scale);
+    ovDrawLayerTo(g, layer, images[ovExportImageKey(layer)], map, scale);
   }
   if (opts.guides) ovDrawGuides(g, map, scale, layout.crop, layout.sizes.label);
   if (opts.markers) ovDrawMarkers(g, map, scale, layout.sizes.label);
